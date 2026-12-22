@@ -1,15 +1,20 @@
 // app.js: ties the model, the terrain and the map together.
 
 import { River, Visits, describe, upperShare, STEP_YEARS, LAST_YEAR } from './sim.js';
-import { choose, loadTerrain, flatField, wmsUrl, FLOOD_STEP } from './terrain.js';
+import { choose, loadTerrain, prepare, flatField, wmsUrl, FLOOD_STEP } from './terrain.js';
 import { Drawing } from './draw.js';
+import { Near } from './ground.js';
+import { coarser } from './rock.js';
+import { readTerrain, shift, onGrid, findWay } from './own.js';
+import * as cut from './section.js';
 
 const YEARS_PER_SECOND = 40, COURSES = 60;
 const SITES = ['linth', 'kander', 'aare', 'blatten'];
 const query = new URLSearchParams(location.search), asked = query.get('place');
 if (asked === 'anywhere' && !query.get('river')) { await (await import('./chooser.js')).choosePlace(); await new Promise(() => {}); }
 let site;
-if (asked === 'anywhere') {
+if (asked === 'own') site = await (await import('./own.js')).askForModel();
+else if (asked === 'anywhere') {
   try {
     document.getElementById('status').textContent = 'Loading rivers and names from swisstopo and FOEN';
     site = await (await import('./sites/anywhere.js')).build(+query.get('e'), +query.get('n'), query.get('extent'), query.get('river'));
@@ -34,12 +39,14 @@ try { drawing = new Drawing(map, site); } catch (e) {
 document.title = `${NAME} Released`;
 $('title').innerHTML = site.title.split('<br>').map(t => t.replace(/[<>&]/g, '')).join('<br>');
 if (site.title.length > 24) $('title').style.fontSize = '27px';
-$('subtitle').textContent = `${site.subtitle} | model on swisstopo terrain | beta version`;
+$('subtitle').textContent = `${site.subtitle} | ${site.id === 'own' ? '' : 'model on swisstopo terrain | '}beta version`;
+if (site.local) for (const e of document.querySelectorAll('#under input[value^="ch."]')) e.parentElement.remove();
+if (site.id === 'own') $('upload').remove();
 for (const a of document.querySelectorAll('#places a')) if (a.dataset.place === site.id) a.setAttribute('aria-current', 'page');
 for (const e of document.querySelectorAll(lake ? '.only-river' : '.only-lake')) e.remove();
 $('views').innerHTML = site.views.map(([n], i) => `<button type="button" data-fit="${i}">${n}</button>`).join('');
 for (const [k, [a, b, c]] of Object.entries(site.ranges || {})) { $(k).min = a; $(k).max = b; $(k).step = c; }
-for (const k of ['width', 'erosion', 'downhill', 'arms']) if ($(k)) $(k).value = site.defaults[k];
+for (const k of ['width', 'erosion', 'downhill', 'arms', 'bedload']) if ($(k)) $(k).value = site.defaults[k];
 if (site.note) $('river-note').textContent = site.note; else $('river-note').remove();
 if (lake) {
   $('lake-title').textContent = lake.name;
@@ -50,7 +57,7 @@ if (lake) {
 }
 
 const river = new River(site, flatField(), {}, 4);
-const visits = new Visits(site, 2 * CELL);
+const visits = new Visits(site, Math.max(4, 2 * CELL));
 const flat = l => Float32Array.from(l.flat());
 const context = site.water.map(l => drawing.strip(flat(l), 1));
 const canal = [site.upper && site.upper.line, site.before || site.lower.line].filter(Boolean).map(l => drawing.strip(flat(l), 1));
@@ -70,7 +77,7 @@ function fit(name) {
   shown = name; dirty = true;
 }
 function keepInside() {
-  view.mpp = Math.min(50, Math.max(CELL * .08, view.mpp));
+  view.mpp = Math.min(50, Math.max(Math.min(.8, CELL * .08), view.mpp));
   view.x = Math.min(FRAME.x1, Math.max(FRAME.x0, view.x));
   view.y = Math.min(FRAME.y1, Math.max(FRAME.y0, view.y));
 }
@@ -145,14 +152,17 @@ const fingers = new Map();
 const local = e => { const r = map.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 map.addEventListener('pointerdown', e => {
   map.setPointerCapture(e.pointerId);
-  if (!fingers.size && onShore(...local(e))) { shore = e.pointerId; play(false); map.classList.add('shore'); dirty = true; return; }
+  pressed = local(e); grabbed = tool ? null : endAt(...pressed);
+  if (grabbed) { map.classList.add('drag'); return; }
+  if (!tool && !fingers.size && onShore(...local(e))) { shore = e.pointerId; play(false); map.classList.add('shore'); dirty = true; return; }
   fingers.set(e.pointerId, local(e)); map.classList.add('drag');
 });
 map.addEventListener('pointermove', e => {
   const p = local(e), q = fingers.get(e.pointerId);
   pointer = p; dirty = true;
+  if (grabbed) { grabbed[0][grabbed[1]] = toWorld(...p); return; }
   if (shore === e.pointerId) { pull(p); return; }
-  if (!q) { map.classList.toggle('shore', onShore(...p)); return; }
+  if (!q) { map.classList.toggle('shore', !tool && (!!endAt(...p) || onShore(...p))); return; }
   if (fingers.size === 2) {
     const o = [...fingers].find(f => f[0] !== e.pointerId)[1];
     zoomAt((p[0] + o[0]) / 2, (p[1] + o[1]) / 2, Math.hypot(q[0] - o[0], q[1] - o[1]) / Math.max(1, Math.hypot(p[0] - o[0], p[1] - o[1])));
@@ -162,10 +172,11 @@ map.addEventListener('pointermove', e => {
   keepInside(); shown = null;
   fingers.set(e.pointerId, p);
 });
-for (const t of ['pointerup', 'pointercancel']) map.addEventListener(t, e => { if (shore === e.pointerId) { shore = null; map.classList.remove('shore'); dirty = true; } fingers.delete(e.pointerId); if (!fingers.size) map.classList.remove('drag'); });
+for (const t of ['pointerup', 'pointercancel']) map.addEventListener(t, e => { if (grabbed) { grabbed = null; keepDrawn(); map.classList.remove('drag'); return; } if (tool && pressed && t === 'pointerup' && Math.hypot(local(e)[0] - pressed[0], local(e)[1] - pressed[1]) < 5) addPoint(toWorld(...local(e))); if (shore === e.pointerId) { shore = null; map.classList.remove('shore'); dirty = true; } fingers.delete(e.pointerId); if (!fingers.size) map.classList.remove('drag'); });
 map.addEventListener('pointerleave', () => { pointer = null; dirty = true; });
 map.addEventListener('wheel', e => { e.preventDefault(); zoomAt(...local(e), Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * (e.ctrlKey ? .012 : .004))); }, { passive: false });
-map.addEventListener('dblclick', e => zoomAt(...local(e), .5));
+map.addEventListener('dblclick', e => { if (tool || performance.now() - finished < 500) { if (tool === 'border') finish(); } else zoomAt(...local(e), .5); });
+window.addEventListener('keydown', e => { if (tool && e.key === 'Escape') { setTool(null); } else if (tool === 'border' && e.key === 'Enter' && draft.length > 1) { finish(); e.preventDefault(); } });
 map.addEventListener('keydown', e => {
   const s = 60 * view.mpp, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, s], ArrowDown: [0, -s] }[e.key];
   if (m) { view.x += m[0]; view.y += m[1]; keepInside(); shown = null; dirty = true; e.preventDefault(); }
@@ -174,6 +185,219 @@ map.addEventListener('keydown', e => {
 });
 for (const b of document.querySelectorAll('[data-zoom]')) b.onclick = () => zoomAt(size.w / 2, size.h / 2, +b.dataset.zoom);
 for (const b of document.querySelectorAll('[data-fit]')) b.onclick = () => fit(+b.dataset.fit);
+
+// ---- sections, borders, own terrain --------------------------------------
+
+let tool = null, draft = [], pressed = null, grabbed = null, finished = 0, shownSection = -1;
+const drawn = { sections: [], borders: [], corridor: 0 }, KEY = 'released-rivers:' + (asked === 'anywhere' ? location.search : site.id);
+if (site.id !== 'own') try { Object.assign(drawn, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { /* no storage here */ }
+if (drawn.sections.length) shownSection = 0;
+$('corridor').max = Math.round(site.defaults.width * 30 / 10) * 10; $('corridor').step = site.defaults.width > 30 ? 10 : 5; $('corridor').value = drawn.corridor;
+const start = { a: site.upper && site.upper.line, b: site.lower.line };
+
+function keepDrawn() { if (site.id !== 'own') try { localStorage.setItem(KEY, JSON.stringify(drawn)); } catch (e) { /* no storage here */ } dirty = true; }
+function setTool(t) {
+  tool = t; draft = [];
+  map.classList.toggle('pen', !!t);
+  for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', b.dataset.tool === t);
+  if (t === 'section') say('Click the two ends of the section.');
+  else if (t === 'border') say('Click along the border. Double-click or press Enter to finish, Esc to cancel.');
+  else news();
+  dirty = true;
+}
+for (const b of document.querySelectorAll('[data-tool]')) b.onclick = () => setTool(tool === b.dataset.tool ? null : b.dataset.tool);
+function addPoint(p) {
+  const l = draft[draft.length - 1];
+  if (l && Math.hypot(l[0] - p[0], l[1] - p[1]) < 3 * view.mpp) return;
+  draft.push(p);
+  if (tool === 'section' && draft.length === 2) finish();
+  dirty = true;
+}
+function finish() {
+  const t = tool, pts = draft;
+  if (pts.length > 1) {
+    if (t === 'section') { drawn.sections.push(pts); shownSection = drawn.sections.length - 1; } else { drawn.borders.push(pts); }
+  }
+  finished = performance.now();
+  setTool(null); keepDrawn(); listDrawn();
+  if (t === 'border' && pts.length > 1) wallsChanged();
+}
+const letterOf = i => String.fromCharCode(65 + i % 26);
+function listDrawn() {
+  $('drawn').replaceChildren(...drawn.sections.map((q, i) => item(`Section ${letterOf(i)}`, () => { shownSection = i; dirty = true; }, () => { drawn.sections.splice(i, 1); shownSection = Math.min(shownSection, drawn.sections.length - 1); })),
+    ...drawn.borders.map((q, i) => item(`Border ${i + 1}`, null, () => { drawn.borders.splice(i, 1); wallsChanged(); })));
+}
+function item(name, open, remove) {
+  const row = document.createElement('div'), a = document.createElement(open ? 'button' : 'span'), b = document.createElement('button');
+  a.textContent = name; if (open) { a.type = 'button'; a.onclick = open; }
+  b.type = 'button'; b.textContent = 'Remove'; b.setAttribute('aria-label', 'Remove ' + name); b.onclick = () => { remove(); keepDrawn(); listDrawn(); };
+  row.append(a, b);
+  return row;
+}
+// The end of a section under the pointer, to drag it.
+function endAt(px, py) {
+  for (const q of drawn.sections) for (const k of [0, 1]) { const [x, y] = toScreen(...q[k]); if (Math.hypot(x - px, y - py) < 10) return [q, k]; }
+  return null;
+}
+// Cells that borders run through, or that lie outside the corridor.
+function walls() {
+  const d = terrain.data, m = site.outside ? site.outside.slice() : new Uint8Array(d.w * d.h), half = drawn.corridor / 2;
+  if (!drawn.borders.length && !half && !site.outside) return null;
+  const paintLine = (l, r, v) => {
+    for (let i = 1; i < l.length; i++) {
+      const [ax, ay] = l[i - 1], [bx, by] = l[i], dx = bx - ax, dy = by - ay, ll = dx * dx + dy * dy || 1;
+      for (let j = Math.max(0, Math.floor((FRAME.y1 - Math.max(ay, by) - r) / CELL)); j <= Math.min(d.h - 1, Math.floor((FRAME.y1 - Math.min(ay, by) + r) / CELL)); j++)
+        for (let q = Math.max(0, Math.floor((Math.min(ax, bx) - r - FRAME.x0) / CELL)); q <= Math.min(d.w - 1, Math.floor((Math.max(ax, bx) + r - FRAME.x0) / CELL)); q++) {
+          const x = FRAME.x0 + (q + .5) * CELL, y = FRAME.y1 - (j + .5) * CELL, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / ll));
+          if (Math.hypot(ax + dx * t - x, ay + dy * t - y) <= r) m[j * d.w + q] = v;
+        }
+    }
+  };
+  if (half) {
+    for (let i = 0; i < m.length; i++) m[i] = lake && !terrain.flood[i] ? 0 : 1;      // the delta may spread in the lake
+    for (const l of [site.upper && site.upper.line, site.lower.line, site.old && river.p.route === 'old' && site.old.line].filter(Boolean)) paintLine(l, half, 0);
+  }
+  for (const l of drawn.borders) paintLine(l, 1.5 * CELL, 1);
+  return m;
+}
+function wallsChanged() {
+  if (!terrain) return;
+  change(() => {
+    const held = river.heldAt(year);
+    terrain.data.walls = walls();
+    if (year === 0) startOver(held); else { river.truncate(year); river.held = held; }
+  });
+  edges = null; recount();
+  if (wanted === 'hold') ground('hold');
+}
+let edges = null;
+function corridorEdges() {
+  if (!drawn.corridor) return [];
+  if (!edges) edges = [site.upper && site.upper.line, site.lower.line].filter(Boolean).flatMap(l => [1, -1].map(s => l.map((p, i) => { const a = l[Math.max(0, i - 1)], b = l[Math.min(l.length - 1, i + 1)], tx = b[0] - a[0], ty = b[1] - a[1], n = Math.hypot(tx, ty) || 1; return [p[0] - ty / n * s * drawn.corridor / 2, p[1] + tx / n * s * drawn.corridor / 2]; })));
+  return edges;
+}
+$('corridor').oninput = e => { drawn.corridor = +e.target.value; edges = null; dirty = true; };
+$('corridor').onchange = () => { keepDrawn(); wallsChanged(); };
+
+function overlay(g) {
+  const path = l => { g.beginPath(); l.forEach((p, i) => { const q = toScreen(...p); if (i) g.lineTo(...q); else g.moveTo(...q); }); };
+  const stroke = (l, c, w, dash) => { path(l); g.setLineDash([]); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = w + 3; g.stroke(); g.setLineDash(dash || []); g.strokeStyle = c; g.lineWidth = w; g.stroke(); g.setLineDash([]); };
+  for (const l of corridorEdges()) { path(l); g.strokeStyle = 'rgba(200,190,255,.6)'; g.lineWidth = 1; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]); }
+  for (const l of drawn.borders) stroke(l, '#c8beff', 3);
+  drawn.sections.forEach(([a, b], i) => {
+    const on = i === shownSection, p = toScreen(...a), q = toScreen(...b);
+    stroke([a, b], on ? '#fff' : '#a5a5a5', on ? 1.5 : 1, [10, 3, 2, 3]);
+    g.textAlign = 'center';
+    for (const [u, t] of [[p, letterOf(i)], [q, letterOf(i) + "'"]]) { g.fillStyle = on ? '#fff' : '#a5a5a5'; g.beginPath(); g.arc(u[0], u[1], 4, 0, 7); g.fill(); halo(g, t, u[0], u[1] - 13, '#fff'); }
+    if (on && hover !== null) { g.fillStyle = '#c8beff'; g.beginPath(); g.arc(p[0] + (q[0] - p[0]) * hover, p[1] + (q[1] - p[1]) * hover, 4, 0, 7); g.fill(); }
+  });
+  if (tool && (draft.length || pointer)) { const l = draft.concat(pointer ? [toWorld(...pointer)] : []); if (l.length > 1) stroke(l, '#c8beff', 2); for (const p of draft) { const q = toScreen(...p); g.fillStyle = '#c8beff'; g.fillRect(q[0] - 3, q[1] - 3, 6, 6); } }
+}
+
+// Heights along the section shown, at the start, now and every hundred years.
+let hover = null, lastCut = null;
+function sectionNow() {
+  if (shownSection < 0 || !drawn.sections[shownSection] || !terrain || !river.ground || many) return null;
+  const [a, b] = drawn.sections[shownSection], s = cut.sample(a, b, Math.max(.5, CELL * .75)), G = river.ground, index = year / STEP_YEARS, now = river.states[index], bed = lake ? river.bedAt(index) : null;
+  const cells = s.pts.map(p => G.cell(...p)), lakes = s.pts.map(p => { const c = river._cell(...p); return c >= 0 && river.wasLake[c] ? c : -1; });
+  const take = (z, bd) => Float32Array.from(cells, (c, i) => c < 0 ? NaN : lakes[i] >= 0 ? lake.surface + bd[lakes[i]] : z[c]);
+  s.was = take(G.start, river.bed0); s.now = take(heights, bed); s.rock = Float32Array.from(cells, c => c < 0 ? NaN : terrain.data.rock[c]); s.steps = [];
+  if (year > 100) {
+    const find = new Map(); cells.forEach((c, i) => { if (c >= 0) { if (find.has(c)) find.get(c).push(i); else find.set(c, [i]); } });
+    const z = s.was.slice();
+    for (let k = 1; k < index; k++) {
+      const d = river.states[k].dig;
+      if (d) for (let i = 0; i < d.cells.length; i++) if (mask[d.cells[i]]) { const f = find.get(d.cells[i]); if (f) for (const q of f) z[q] = d.z[i]; }
+      if (k * STEP_YEARS % 100 === 0) s.steps.push({ year: k * STEP_YEARS, z: z.slice() });
+    }
+  }
+  s.water = new Float32Array(s.n).fill(NaN);
+  if (now.zb) for (const [l, z, w, d] of [[now.b, now.zb, now.width, river.depth[1]], [now.a, now.za, now.width * K, river.depth[0]]]) if (l.length) { const near = new Near(l, z, w); s.pts.forEach((p, i) => { const k = near.find(...p, 1); if (k >= 0 && near.d <= w * .55) s.water[i] = z[k] + .55 * d; }); }
+  if (lake) s.pts.forEach((p, i) => { if (lakes[i] >= 0 && lake.surface + now.level > s.now[i]) s.water[i] = lake.surface + now.level; });
+  return s;
+}
+const mask = new Uint8Array(Math.round((FRAME.x1 - FRAME.x0) / CELL) * Math.round((FRAME.y1 - FRAME.y0) / CELL));
+function showSection() {
+  const box = $('section'), on = shownSection >= 0 && !!drawn.sections[shownSection] && !many && !!terrain;
+  if (box.hidden === on) { box.hidden = !on; document.body.classList.toggle('with-section', on); }
+  if (!on) return;
+  mask.fill(0);
+  { const [a, b] = drawn.sections[shownSection]; for (const p of cut.sample(a, b, Math.max(.5, CELL * .75)).pts) { const c = river.ground.cell(...p); if (c >= 0) mask[c] = 1; } }
+  const s = lastCut = sectionNow(), cv = $('section-map'), W = cv.clientWidth, H = cv.clientHeight, d = size.dpr;
+  if (!s || !W) return;
+  if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
+  const g = cv.getContext('2d'), p = cut.plan(s, W, H), m = cut.areas(s);
+  g.setTransform(d, 0, 0, d, 0, 0); cut.draw(g, p, W, H);
+  if (hover !== null) { const i = Math.round(hover * (s.n - 1)), x = p.x0 + hover * p.w; g.strokeStyle = 'rgba(200,190,255,.8)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 10); g.lineTo(x, H - 22); g.stroke(); g.textAlign = hover > .7 ? 'right' : 'left'; const v = s.now[i] - s.was[i]; halo(g, `${s.now[i].toFixed(1)} m, ${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(1)} m`, x + (hover > .7 ? -8 : 8), 20, '#fff'); }
+  setHtml($('section-title'), `Section ${letterOf(shownSection)} <small>year ${year}</small>`);
+  setHtml($('section-text'), `<i style="background:#c46246"></i>eroded ${m.cut.toFixed(0)} m² <i style="background:#dec9a1"></i>laid down ${m.fill.toFixed(0)} m² <span>height ×${p.over.toFixed(1)}</span>`);
+}
+$('section-map').onpointermove = e => { const r = e.currentTarget.getBoundingClientRect(); hover = Math.max(0, Math.min(1, (e.clientX - r.left - 58) / (r.width - 74))); dirty = true; };
+$('section-map').onpointerleave = () => { hover = null; dirty = true; };
+$('section-close').onclick = () => { shownSection = -1; dirty = true; };
+$('section-save').onclick = () => { if (lastCut) save(new Blob([cut.toSvg(lastCut, `${NAME} Released, section ${letterOf(shownSection)}, year ${year}`)], { type: 'image/svg+xml' }), `${site.id}-section-${letterOf(shownSection)}-year-${year}.svg`); };
+function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+
+// A design or a survey laid over the terrain of this place.
+let design = null;
+if ($('upload')) {
+  $('design').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      say('Reading ' + file.name, 'loading');
+      design = await readTerrain(file);
+      $('design-place').hidden = design.swiss;
+      if (design.swiss) lay(); else { const c = [Math.round(view.x + site.origin[0]), Math.round(view.y + site.origin[1])]; $('design-e').value = c[0]; $('design-n').value = c[1]; say('This file has no Swiss coordinates. Enter where its origin lies.'); }
+    } catch (err) { console.error(err); say(err.message, 'error'); }
+  };
+  $('design-lay').onclick = () => { const t = { ...design, p: design.p && design.p.slice(), box: design.box.slice() }; shift(t, +$('design-e').value, +$('design-n').value); lay(t); };
+  $('design-off').onclick = () => { $('design').value = ''; $('design-off').hidden = $('design-place').hidden = true; $('design-text').textContent = ''; site.lower.line = start.b; if (site.upper) site.upper.line = start.a; rebuild(raw.z, raw.before); };
+}
+function lay(t = design) {
+  const over = onGrid(shifted(t), FRAME.x0, FRAME.y1, CELL, terrain.w, terrain.h);
+  let n = 0;
+  for (const v of over) if (v === v) n++;
+  if (n < 20) { say('This terrain lies outside the map. Check its coordinates, or open the place under Anywhere.', 'error'); return; }
+  const z = raw.z.slice(), has = p => { const c = river.ground.cell(...p); return c >= 0 && over[c] === over[c]; };
+  for (let i = 0; i < z.length; i++) if (over[i] === over[i]) z[i] = over[i];
+  let found = 0;
+  const lead = l => { const i = l.findIndex(has); if (i < 0) return l; let j = l.length - 1; while (!has(l[j])) j--; found++; const a = Math.max(0, i - 1), b = Math.min(l.length - 1, j + 1); return b > a ? l.slice(0, a).concat(findWay(z, FRAME, CELL, terrain.w, terrain.h, l[a], l[b]), l.slice(b + 1)) : l; };
+  if ($('design-river').checked) { site.lower.line = lead(start.b); if (site.upper) site.upper.line = lead(start.a); } else { site.lower.line = start.b; if (site.upper) site.upper.line = start.a; }
+  $('design-off').hidden = false;
+  $('design-text').textContent = `${t.name} covers ${(n * CELL * CELL / 1e4).toFixed(1)} ha.` + (found ? ' The river found a new way across it.' : ' The river does not touch it at the start.');
+  rebuild(z, raw.z);
+  say('Your terrain is in place. Release the banks to see what the river does with it.');
+}
+const shifted = t => { const c = { ...t, p: t.p && t.p.slice(), box: t.box.slice() }; shift(c, -site.origin[0], -site.origin[1]); return c; };
+function rebuild(z, before) { play(false); year = 0; use({ ...prepare(z, before, raw.cover, raw.geology), got: raw.got }); recount(); news(); }
+
+// ---- the ground as it is in the year shown -------------------------------
+
+let heights = null, applied = [], raw = null;
+const TILE = 128;
+function syncGround(index) {
+  const G = river.ground;
+  if (!G || !terrain) return;
+  const touched = new Set(), tw = Math.ceil(terrain.w / TILE), note = d => { for (let i = 0; i < d.cells.length; i++) { const c = d.cells[i]; touched.add(((c / terrain.w | 0) / TILE | 0) * tw + ((c % terrain.w) / TILE | 0)); } };
+  let same = 0;
+  while (same < applied.length && same <= index && applied[same] === (river.states[same].dig || null)) same++;
+  if (same < applied.length) { applied.forEach(d => { if (d) note(d); }); heights.set(G.start); applied = []; same = 0; }
+  for (let k = same; k <= index; k++) { const d = river.states[k].dig || null; applied.push(d); if (d) { note(d); for (let i = 0; i < d.cells.length; i++) heights[d.cells[i]] = d.z[i]; } }
+  if (!touched.size) return;
+  drawing.changeGround([...touched].map(t => { const x = t % tw * TILE, y = (t / tw | 0) * TILE, w = Math.min(TILE, terrain.w - x), h = Math.min(TILE, terrain.h - y); return [x, y, w, h, terrain.picture(heights, x, y, w, h)]; }));
+}
+// Take a prepared terrain into use, from year 0.
+function use(t) {
+  terrain = t;
+  terrain.data.walls = walls();
+  change(() => { river.held = true; river.events = []; river.setField(t.field, t.data); });
+  visits.first.fill(0);
+  heights = river.ground.start.slice(); applied = [];
+  t.tex = t.picture(heights, 0, 0, t.w, t.h);
+  drawing.setGround(t); t.tex = null;
+  edges = null; dirty = true;
+}
 
 // ---- time and changes ----------------------------------------------------
 
@@ -239,7 +463,7 @@ $('other').onclick = () => {
 };
 $('restart').onclick = () => { play(false); change(() => startOver(true)); show(0); news(); };
 
-for (const [id, toModel] of [['width', v => v], ['erosion', v => v], ['downhill', v => v], ['arms', v => v], ['rise', v => v], ['sediment', v => v * 1000]]) {
+for (const [id, toModel] of [['width', v => v], ['erosion', v => v], ['downhill', v => v], ['arms', v => v], ['bedload', v => v], ['rise', v => v], ['sediment', v => v * 1000]]) {
   if ($(id)) $(id).oninput = e => setting(id, toModel(+e.target.value));
 }
 for (const b of document.querySelectorAll('[data-rise]')) b.onclick = () => { $('rise').value = b.dataset.rise; setting('rise', +b.dataset.rise); };
@@ -278,8 +502,9 @@ function stopRuns() { clearTimeout(waiting); workers.forEach(w => w.terminate())
 function recount() { if (many) { stopRuns(); say('Calculating courses', 'loading'); waiting = setTimeout(startRuns, 500); } else runs = []; }
 function startRuns() {
   stopRuns(); runs = []; chanceOf = ''; job++;
+  const small = coarser(terrain.data);
   const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), p = river.p, now = job;
-  const params = { width: p.width, erosion: p.erosion, downhill: p.downhill, sediment: p.sediment, rise: p.rise, natural: p.natural, arms: p.arms, route: lake ? $('route').querySelector('input:checked').value : 'lake' };
+  const params = { width: p.width, erosion: p.erosion, downhill: p.downhill, sediment: p.sediment, rise: p.rise, natural: p.natural, arms: p.arms, bedload: p.bedload, route: lake ? $('route').querySelector('input:checked').value : 'lake' };
   for (let i = 0; i < n; i++) {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
     w.onmessage = ({ data }) => {
@@ -291,7 +516,7 @@ function startRuns() {
       if (runs.length === COURSES) stopRuns();
     };
     w.onerror = e => { console.error(e); say('The likelihood map could not be calculated in this browser.', 'error'); };
-    w.postMessage({ job, site, field: river.field.data, params, seeds: Array.from({ length: COURSES }, (_, k) => k + 1).filter(k => k % n === i) });
+    w.postMessage({ job, site: { ...site, z: null, outside: null }, field: river.field.data, ground: small, params, seeds: Array.from({ length: COURSES }, (_, k) => k + 1).filter(k => k % n === i) });
     workers.push(w);
   }
   progress(); dirty = true;
@@ -325,8 +550,8 @@ const pictures = {};
 let wanted = '';
 const GROUND = {
   '': 'Tint on the plain: height above or below the river nearby. Light is low. Old channels appear as threads.',
-  hold: 'Light ground gives way, dark ground holds. The steps come from height above the river, the patches are random differences between banks. New random patches come with each new course.',
-  'ch.swisstopo.geologie-geocover': 'Geological map for comparison. The model does not read it.',
+  hold: 'Light ground gives way, dark ground holds: rock near the surface, steep slopes, high banks and your borders. The faint patches are random differences between banks.',
+  'ch.swisstopo.geologie-geocover': 'GeoCover. On maps with 2 m terrain the model reads it: rock holds, moraine and scree give way slowly.',
   'ch.swisstopo.hiks-dufour': 'Dufour map, 19th century.',
   'ch.swisstopo.hiks-siegfried': 'Siegfried map, late 19th and early 20th century.',
   'ch.swisstopo.pixelkarte-grau': 'National map. The model ignores everything built.',
@@ -338,7 +563,7 @@ async function ground(layer) {
   $('sub-ground').textContent = document.querySelector(`#under input[value="${layer}"]`).nextElementSibling.textContent;
   dirty = true;
   if (!layer) { drawing.setUnder(null, 0); return; }
-  if (layer === 'hold') { if (terrain) drawing.setUnder(terrain.resistance(river.seed), 3); return; }
+  if (layer === 'hold') { if (terrain) drawing.setUnder(terrain.resistance(river.seed, river.depth ? river.depth[1] : 1), 3); return; }
   try {
     if (!pictures[layer]) {
       say('Loading map from swisstopo', 'loading');
@@ -376,7 +601,7 @@ function letter(g, k) {
     if (!kind) { g.strokeRect(px - 2, py - 2, 4, 4); g.fillRect(px - 2, py - 2, 4, 4); }
   }
   const target = 110 * view.mpp, p = Math.pow(10, Math.floor(Math.log10(target))), m = [5, 2, 1].find(f => f * p <= target) * p;
-  const x = 16, y = size.h - 20, w = m / view.mpp, label = m >= 1000 ? m / 1000 + ' km' : m + ' m';
+  const x = 16, y = size.h - 20 - ($('section').hidden ? 0 : 230), w = m / view.mpp, label = m >= 1000 ? m / 1000 + ' km' : m + ' m';
   g.textAlign = 'left';
   halo(g, label, x + w + 8, y, '#ededed');
   g.lineWidth = 1; g.strokeStyle = '#ededed';
@@ -385,8 +610,8 @@ function letter(g, k) {
 
 function readout() {
   if (!pointer || !terrain || fingers.size || shore) return;
-  const [x, y] = toWorld(...pointer), t = terrain.at(x, y);
-  if (!t) return;
+  const [x, y] = toWorld(...pointer), t = terrain.at(x, y, heights);
+  if (!t || tool) return;
   const lines = [];
   if (many && counts && !t.lake) {
     const n = counts[Math.floor((FRAME.y1 - y) / (4 * CELL)) * grid.w + Math.floor((x - FRAME.x0) / (4 * CELL))];
@@ -397,6 +622,9 @@ function readout() {
   }
   if (!t.lake) {
     lines.push(`${t.z.toFixed(1)} m a.s.l.` + (Math.abs(t.above) < 60 ? `, ${Math.abs(t.above).toFixed(1)} m ${t.above < 0 ? 'below' : 'above'} the river` : ''));
+    const now = heights[river.ground.cell(x, y)] - river.ground.start[river.ground.cell(x, y)];
+    if (Math.abs(now) > .1) lines.push(now < 0 ? `${(-now).toFixed(1)} m eroded` : `${now.toFixed(1)} m laid down`);
+    lines.push(t.z - t.rock < .3 ? 'Rock at the surface' : `Rock about ${(t.z - t.rock).toFixed(0)} m down (estimate)`);
     if (t.flood < 125) lines.push(`Under water when the lake is ${(t.flood * FLOOD_STEP).toFixed(1)} m higher`);
   }
   pen.textAlign = pointer[0] > size.w - 330 ? 'right' : 'left';
@@ -407,6 +635,7 @@ function readout() {
 
 function scene() {
   const index = year / STEP_YEARS, s = river.states[index], held = river.heldAt(year);
+  syncGround(index);
   if (held && banksOf !== s) {
     if (banks) banks.forEach(b => drawing.free(b));
     banks = [];
@@ -431,6 +660,8 @@ const rows = list => list.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>
 const swatch = (list, title) => `<b>${title}</b>` + list.map(([c, t, line]) => `<div><i style="background:${c}"${line ? ' class="line"' : ''}></i>${t}</div>`).join('');
 const setHtml = (el, html) => { if (el.html !== html) { el.html = html; el.innerHTML = html; } };
 
+const volume = v => !v ? '0 m³' : v >= 1e6 ? (v / 1e6).toFixed(1) + ' million m³' : Math.round(v / 1000).toLocaleString('en').replace(/,/g, ' ') + ' 000 m³';
+
 function report() {
   const index = year / STEP_YEARS, s = river.states[index], held = !many && river.heldAt(year);
   for (let i = 0; i <= index; i++) { const q = river.states[i]; if (q.fresh === undefined) q.fresh = visits.mark(q, i + 1); }
@@ -440,10 +671,10 @@ function report() {
     const col = k => runs.map(r => r.stats[index * 7 + k]).sort((a, b) => a - b), q = (v, f) => v[Math.min(v.length - 1, Math.floor(f * v.length))];
     const range = (k, d, u) => { const v = col(k); return `${q(v, .5).toFixed(d)}${u} <small>${q(v, .1).toFixed(d)}–${q(v, .9).toFixed(d)}</small>`; };
     const past = col(5).filter(v => v).length;
-    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off', range(1, 0, '')], ['Ground reworked', range(2, 1, ' km²')], ...(lake ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${past} of ${runs.length}`]] : [])]));
+    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off', range(1, 0, '')], ['Ground reworked', range(2, site.defaults.width < 40 ? 2 : 1, ' km²')], ...(lake ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${past} of ${runs.length}`]] : [])]));
   } else if (!many) {
     const d = describe(s, river);
-    setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off', d.cuts], ['Ground reworked', area.toFixed(1) + ' km²'], ...(lake ? [['New land in the lake', d.land.toFixed(2) + ' km²'], [`${NAME} flows`, d.join ? 'past the lake' : 'into the lake']] : [['Side arms', d.arms]])]));
+    setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off', d.cuts], ['Ground reworked', area.toFixed(area < 1 ? 2 : 1) + ' km²'], ['Eroded', volume(s.cut)], ['Laid down', volume(s.fill)], ...(lake ? [['New land in the lake', d.land.toFixed(2) + ' km²'], [`${NAME} flows`, d.join ? 'past the lake' : 'into the lake']] : [['Side arms', d.arms]])]));
   }
   $('banks').setAttribute('aria-checked', held);
   $('banks-text').textContent = held ? 'Banks held' : 'Banks released';
@@ -460,6 +691,8 @@ function report() {
   if ($('arms')) $('o-arms').textContent = $('arms').value;
   $('o-width').textContent = $('width').value + ' m';
   $('o-erosion').textContent = (+$('erosion').value).toFixed(2).replace(/0$/, '') + ' m a year';
+  $('o-bedload').textContent = $('bedload').value === '0' ? 'none' : (+$('bedload').value).toLocaleString('en') + ' m³ a year';
+  $('o-corridor').textContent = $('corridor').value === '0' ? 'off' : $('corridor').value + ' m';
   $('o-downhill').textContent = (+$('downhill').value).toFixed(1);
   $('year').value = year;
   $('year').setAttribute('aria-valuetext', `Year ${year}`);
@@ -484,8 +717,8 @@ function report() {
 
 function paint() {
   drawing.render({ x: view.x, y: view.y, mpp: view.mpp / size.dpr }, scene());
-  letter(pen, size.dpr); grips(); readout();
-  report();
+  letter(pen, size.dpr); overlay(pen); grips(); readout();
+  report(); showSection();
 }
 
 let before = 0;
@@ -514,17 +747,13 @@ $('save').onclick = () => {
   const g = c.getContext('2d');
   g.drawImage(map, 0, 0);
   const t = document.createElement('canvas'); t.width = c.width; t.height = c.height;
-  letter(t.getContext('2d'), k);
+  letter(t.getContext('2d'), k); overlay(t.getContext('2d'));
   g.drawImage(t, 0, 0);
   g.setTransform(k, 0, 0, k, 0, 0);
   g.textAlign = 'right'; g.lineJoin = 'round';
   g.font = '500 12px "Geist Mono", monospace';
   halo(g, `${NAME} Released, ${many ? `share of ${runs.length} courses by` : 'model'} year ${year}. Data © swisstopo`, size.w - 16, size.h - 16, '#ededed');
-  c.toBlob(b => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(b); a.download = `${site.id}-released-${many ? 'likelihood-' : ''}year-${year}.png`; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  });
+  c.toBlob(b => save(b, `${site.id}-released-${many ? 'likelihood-' : ''}year-${year}.png`));
 };
 
 const controls = [...document.querySelectorAll('.side input, .side button, .time input, .time button')];
@@ -534,13 +763,13 @@ $('ground-text').textContent = GROUND[''];
 resize();
 requestAnimationFrame(frame);
 
-loadTerrain().then(t => {
-  terrain = t;
-  change(() => river.setField(t.field));
-  visits.first.fill(0);
-  drawing.setGround(t);
+loadTerrain(t => say(t, 'loading')).then(t => {
+  raw = { z: t.z, before: t.before, cover: t.cover, geology: t.geology, got: t.got };
+  use(t);
   controls.forEach(c => { c.disabled = false; });
-  news();
+  listDrawn(); news();
+  $('rock-note').textContent = t.cover ? `swissBEDROCK covers ${Math.round(t.cover.share * 100)} % of this map.` + (t.cover.share < .9 ? ` In the gaps ${t.geology ? 'mapped rock (GeoCover) and ' : ''}the slope decide${t.geology ? '' : 's'}.` : '') : t.geology ? 'Rock from GeoCover and the slope.' : 'Rock is estimated from the slope.';
+  if (t.got.missing.length) say(`Terrain loaded, but ${t.got.missing.join(' and ')} could not be read. ${t.got.missing.some(m => /BEDROCK|GeoCover/.test(m)) ? 'Rock is estimated from what is left, mainly the slopes.' : 'The coarser terrain fills in.'}`);
 }).catch(e => {
   console.error(e);
   say('The terrain could not be loaded from swisstopo. Reload the page to try again.', 'error');

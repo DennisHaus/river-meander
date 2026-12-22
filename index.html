@@ -21,6 +21,11 @@
 
     <div class="legend" id="legend"></div>
 
+    <div id="section" hidden>
+      <div class="section-head"><b id="section-title"></b><span id="section-text"></span><button type="button" id="section-save">Export SVG</button><button type="button" id="section-close" aria-label="Close the section">Close</button></div>
+      <canvas id="section-map" aria-label="Section through the ground"></canvas>
+    </div>
+
     <div class="viewer-toolbar" role="group" aria-label="Map view">
       <button type="button" data-zoom=".7" aria-label="Zoom in">+</button>
       <button type="button" data-zoom="1.43" aria-label="Zoom out">−</button>
@@ -34,7 +39,7 @@
       <h1 class="brand-title" id="title">Linth<br>Released</h1>
       <p class="brand-subtitle" id="subtitle"></p>
       <nav id="places" aria-label="Places">
-        <a href="?place=linth" data-place="linth">Linth</a><a href="?place=kander" data-place="kander">Kander</a><a href="?place=aare" data-place="aare">Aare</a><a href="?place=blatten" data-place="blatten">Blatten</a><a href="?place=anywhere" data-place="anywhere">Anywhere</a>
+        <a href="?place=linth" data-place="linth">Linth</a><a href="?place=kander" data-place="kander">Kander</a><a href="?place=aare" data-place="aare">Aare</a><a href="?place=blatten" data-place="blatten">Blatten</a><a href="?place=anywhere" data-place="anywhere">Anywhere</a><a href="?place=own" data-place="own">Your terrain</a>
       </nav>
       <div class="topbar-actions">
         <a class="button" href="method.html">Read me</a>
@@ -98,13 +103,43 @@
           <p class="why" id="w-width" hidden>Width of the main river. It sets the size of everything: bends and loops grow in proportion to it. A reach above the lake is narrower, because it carries less water. A wider river stands for more discharge.</p>
           <div class="slide"><label for="erosion">Bank erosion</label><output id="o-erosion"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-erosion" aria-label="About bank erosion">?</button>
             <input id="erosion" type="range" min="0.5" max="6" step="0.25" value="2"></div>
-          <p class="why" id="w-erosion" hidden>How far a fast bend moves sideways in a year. It sets the pace, hardly the shape: twice the erosion shows roughly the same landscape in half the time. Loose gravel and sand would mean a high value, clay, roots and riprap a low one.</p>
+          <p class="why" id="w-erosion" hidden>How far a fast bend moves sideways in a year where the bank is no higher than the channel is deep. High banks move more slowly, because more ground has to be carried away, and rock holds. It sets the pace, hardly the shape: twice the erosion shows roughly the same landscape in half the time. Loose gravel and sand would mean a high value, clay, roots and riprap a low one.</p>
+          <div class="slide"><label for="bedload">Gravel moved</label><output id="o-bedload"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-bedload" aria-label="About the gravel">?</button>
+            <input id="bedload" type="range" min="0" max="50000" step="500" value="10000"></div>
+          <p class="why" id="w-bedload" hidden>How much gravel the river can carry in a year. It sets how fast the bed itself rises or falls: humps wear down, hollows fill, until the river falls evenly again. In Blatten this is how the Lonza cuts into the debris. At 0 the bed keeps its height.</p>
           <div class="slide"><label for="downhill">Pull of low ground</label><output id="o-downhill"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-downhill" aria-label="About the pull of low ground">?</button>
             <input id="downhill" type="range" min="0" max="2" step="0.1" value="0.5"></div>
           <p class="why" id="w-downhill" hidden>How strongly the river drifts towards the lower side of the plain. At 0 only its own bends move it. At high values it searches out the old hollows.</p>
           <div class="slide only-river"><label for="arms">Side arms</label><output id="o-arms"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-arms" aria-label="About side arms">?</button>
             <input id="arms" type="range" min="0" max="16" step="1" value="0"></div>
           <p class="why only-river" id="w-arms" hidden>How many side arms the river tries to keep at once. Before its correction the Aare ran in a wide bed with many arms. In the model an arm lives for 20 to 70 years. Then it dries up, or it takes over and the old main river becomes the arm. At 0 the river only meanders.</p>
+        </div>
+      </details>
+
+      <details open>
+        <summary><span class="panel-title">Draw</span><span class="panel-subtitle">Sections and borders on the map</span></summary>
+        <div class="body">
+          <div class="pair"><button type="button" data-tool="section" aria-pressed="false">Section</button><button type="button" data-tool="border" aria-pressed="false">Border</button></div>
+          <div id="drawn"></div>
+          <div class="slide"><label for="corridor">Corridor</label><output id="o-corridor"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-corridor" aria-label="About borders and the corridor">?</button>
+            <input id="corridor" type="range" min="0" max="1000" step="10" value="0"></div>
+          <p class="why" id="w-corridor" hidden>A border is a line the river cannot cross, like a deep wall or riprap. Draw as many as you like. The corridor sets two borders at once, at the same distance on both sides of today’s river. In a lake the delta may still spread. Both apply from the year shown.</p>
+        </div>
+      </details>
+
+      <details open id="upload">
+        <summary><span class="panel-title">Your terrain</span><span class="panel-subtitle">Lay a design over this map</span></summary>
+        <div class="body">
+          <p class="text">GeoTIFF, .asc, .xyz, .csv, or a mesh as .obj or .stl, in metres. The file stays on your computer.</p>
+          <input id="design" type="file" accept=".tif,.tiff,.asc,.grd,.xyz,.csv,.txt,.pts,.obj,.stl" aria-label="Terrain file">
+          <label class="tick"><input id="design-river" type="checkbox" checked> <span>Let the river find its way across it</span></label>
+          <div id="design-place" hidden>
+            <p class="text">Position of the model’s origin (LV95)</p>
+            <div class="pair"><input id="design-e" type="number" aria-label="East"><input id="design-n" type="number" aria-label="North"></div>
+            <button type="button" id="design-lay">Lay it here</button>
+          </div>
+          <p class="text" id="design-text"></p>
+          <button type="button" id="design-off" hidden>Remove it</button>
         </div>
       </details>
 
@@ -121,6 +156,7 @@
             <label><input type="radio" name="under" value="ch.swisstopo.swissimage"><span>Aerial image</span></label>
           </div>
           <p class="text" id="ground-text"></p>
+          <p class="text" id="rock-note"></p>
         </div>
       </details>
     </div>
@@ -138,11 +174,21 @@
     <p>Search for a village, a river mouth or a field name, then pick the river to release.</p>
     <form id="ch-form"><input id="ch-text" type="search" placeholder="For example Martina, Cevio or Andelfingen" autocomplete="off" aria-label="Place"><button>Search</button></form>
     <div class="choice" id="ch-extent">
-      <label><input type="radio" name="extent" value="wide" checked><span>13 × 10 km</span></label>
-      <label><input type="radio" name="extent" value="close"><span>6 × 5 km, finer</span></label>
+      <label><input type="radio" name="extent" value="wide" checked><span>13 × 10 km, 10 m terrain</span></label>
+      <label><input type="radio" name="extent" value="close"><span>5 × 4 km, 2 m terrain</span></label>
     </div>
     <p id="ch-say" role="status"></p>
     <div id="ch-list"></div>
+  </dialog>
+
+  <dialog id="own" aria-labelledby="own-title">
+    <h2 id="own-title">The river on your own terrain</h2>
+    <p>A model that stands on its own: GeoTIFF, .asc, .xyz, .csv, or a mesh as .obj or .stl, in metres. The file stays on your computer. To lay a design into a real valley, open that map and use “Your terrain” there.</p>
+    <input id="own-file" type="file" accept=".tif,.tiff,.asc,.grd,.xyz,.csv,.txt,.pts,.obj,.stl" aria-label="Terrain file">
+    <canvas id="own-map" width="620" height="10" hidden></canvas>
+    <p id="own-say" role="status"></p>
+    <div class="pair"><label for="own-q">Mean discharge, m³/s</label><input id="own-q" type="number" min="0.05" step="0.5" value="5"></div>
+    <button type="button" id="own-go" disabled>Start</button>
   </dialog>
 
   <script type="module" src="app.js"></script>

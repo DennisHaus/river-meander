@@ -102,7 +102,8 @@ export default {
     whyNatural: 'Fixed keeps the level where you put it. Natural lets it swing around that level: slowly by up to 0.35 m, as the annual means at the Murg gauge do, and with a high water every five years, drawn as a lighter band. The highest on record is 422.15 m in May 1999.',
     whySediment: 'What the Linth leaves in the Walensee each year. Surveys of the lake bed in 1931 and 1979 gave about 130,000 m³. The model builds the delta from it, with the slope the delta front has today. Part of the real load is fine mud that settles far out, so the new land is an upper estimate. The delta also grows while the banks are held, as it does now.',
   },
-  defaults: { width: 60, erosion: 2, downhill: 0.5, arms: 0 },
+  defaults: { width: 60, erosion: 2, downhill: 0.5, arms: 0, bedload: 30000 },
+  ranges: { bedload: [0, 100000, 500] },
   views: [['Plain', [12900, 29200, 14900, 33000]], ['Mollis and delta', [22000, 30200, 14900, 23000]], ['Walensee', [23000, 42700, 15000, 29400]]],
   minor: ['Gäsi', 'Grinau', 'Niederurnen', 'Näfels', 'Murg'], major: ['Walensee', 'Obersee', 'Ziegelbrücke', 'Benken', 'Mollis'],
   // [name, east, north, kind]   kind: 0 village, 1 water, 2 hill

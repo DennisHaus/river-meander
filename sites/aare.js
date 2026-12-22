@@ -36,7 +36,8 @@ export default {
   upper: null, old: null, lake: null, lowerLake: null,
   lower: { line: AARE, q: 119, slope: 0.0016 },
   base: [AARE], water: WATER,
-  defaults: { width: 80, erosion: 2, downhill: 0.5, arms: 8 },
+  defaults: { width: 80, erosion: 2, downhill: 0.5, arms: 8, bedload: 3000 },
+  ranges: { bedload: [0, 30000, 500] },
   views: [['Thun to Bern', [-1500, 16500, 77800, 100400]], ['Thun to Uttigen', [8200, 15800, 78200, 86000]], ['Münsingen to Bern', [600, 10800, 89000, 98900]]],
   minor: ['Hunzigenau', 'Jaberg', 'Kiesen', 'Rubigen', 'Heimberg', 'Kehrsatz'], major: ['Thun', 'Bern', 'Münsingen', 'Belp', 'Uttigen'],
   places: [

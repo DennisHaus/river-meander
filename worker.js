@@ -15,7 +15,7 @@ onmessage = ({ data: m }) => {
   const field = makeField(m.field);
   for (const seed of m.seeds) {
     const r = random(seed * 7919), spread = k => Math.pow(k, 2 * r() - 1);
-    const river = new River(site, field, { ...m.params, width: m.params.width * spread(1.25), erosion: m.params.erosion * spread(1.8), sediment: m.params.sediment * spread(1.4) }, seed);
+    const river = new River(site, field, { ...m.params, width: m.params.width * spread(1.25), erosion: m.params.erosion * spread(1.8), sediment: m.params.sediment * spread(1.4), bedload: m.params.bedload * spread(1.4) }, seed, m.ground);
     river.setHeld(false, 0);
     river.advanceTo(LAST_YEAR);
     const v = new Visits(site, m.field.cell), n = LAST_YEAR / STEP_YEARS + 1, area = new Float32Array(n);

@@ -105,7 +105,8 @@ export default {
     whyNatural: 'Fixed keeps the level where you put it. Natural lets it swing around that level, with a high water every five years, drawn as a lighter band. The real lake is regulated by the weirs in Thun, so its swings are kept small.',
     whySediment: 'What the Kander leaves in the Thunersee each year. The delta since 1714 holds about 60,000 m³ for each year. Only about 12,500 m³ of it is gravel, the rest is sand and mud. The delta also grows while the banks are held, as it does now.',
   },
-  defaults: { width: 80, erosion: 2, downhill: 0.5, arms: 0 },
+  defaults: { width: 80, erosion: 2, downhill: 0.5, arms: 0, bedload: 12500 },
+  ranges: { bedload: [0, 60000, 500] },
   views: [['Whole', [9000, 25000, 68800, 85600]], ['Cut and delta', [12600, 18000, 70200, 76200]], ['Thunersee', [12500, 34500, 65000, 80500]]],
   minor: ['Einigen', 'Gwatt', 'Allmendingen', 'Zwieselberg', 'Reutigen', 'Hilterfingen'], major: ['Thunersee', 'Thun', 'Wimmis', 'Uttigen'],
   places: [

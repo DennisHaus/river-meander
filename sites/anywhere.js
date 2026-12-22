@@ -5,7 +5,7 @@ const API = 'https://api3.geo.admin.ch/rest/services/api';
 const RIVERS = 'ch.swisstopo.swisstlm3d-gewaessernetz', FLOW = 'ch.bafu.mittlere-abfluesse', NAMES = 'ch.swisstopo.swissnames3d';
 const BED = 'ch.bafu.oekomorphologie-f_abschnitte', AREA = 'ch.bafu.wasser-teileinzugsgebiete_2';
 // [half width, half height, cell] in metres
-export const EXTENTS = { wide: [6400, 5200, 10], close: [3200, 2600, 5] };
+export const EXTENTS = { wide: [6400, 5200, 10], close: [2400, 1920, 2] };
 
 export async function search(text) {
   const r = await fetch(`${API}/SearchServer?type=locations&sr=2056&limit=8&searchText=${encodeURIComponent(text)}`);
@@ -130,6 +130,7 @@ export async function build(e, n, extent, river) {
   const { bed, q, area } = await size(it.lines[0], river, origin).catch(err => { console.warn(err); return { bed: 0, q: 0, area: 0 }; });
   const flow = q || .03 * area, guess = 8 * Math.sqrt(flow);
   const width = Math.max(3, Math.min(200, Math.round(bed || guess || 25)));
+  const bedload = Math.round((area ? 15 * area : 500 * (flow || 10)) / 100) * 100;     // an estimate: 15 m3 of gravel a year per km2
   let places = [];
   try {
     const seen = new Set();
@@ -150,8 +151,8 @@ export async function build(e, n, extent, river) {
     upper: null, old: null, lake: null, rings,
     lower: { line, q: flow || 10, slope: .005 }, base: [line],
     water: list.filter(r => r.name !== river).slice(0, 40).flatMap(r => r.lines.slice(0, 2)).map(l => simplify(l, 12)),
-    defaults: { width, erosion: Math.max(.2, Math.min(2, Math.round(width / 30 * 10) / 10)), downhill: .5, arms: 0 },
-    ranges: { width: [Math.max(3, Math.round(width * .4)), Math.max(12, Math.round(width * 2.5)), 1], erosion: [.1, Math.max(3, Math.min(6, width / 10)), .1] },
+    defaults: { width, erosion: Math.max(.2, Math.min(2, Math.round(width / 30 * 10) / 10)), downhill: .5, arms: 0, bedload },
+    ranges: { width: [Math.max(3, Math.round(width * .4)), Math.max(12, Math.round(width * 2.5)), 1], erosion: [.1, Math.max(3, Math.min(6, width / 10)), .1], bedload: [0, Math.max(5000, bedload * 5), 100] },
     views: [['River', [Math.min(...xs) - pad, Math.max(...xs) + pad, Math.min(...ys) - pad, Math.max(...ys) + pad]], ['Whole', [box[0], box[1], box[2], box[3]]]],
     minor: places.slice(8).map(p => p[0]), major: places.slice(0, 4).map(p => p[0]), places,
     note: bed ? `Today the river bed is ${width} m wide here (FOEN survey, median of the sections). Set it wider if the river was narrowed.`

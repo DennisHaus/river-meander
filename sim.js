@@ -16,9 +16,12 @@
 // Side arms split off the lower reach, live for some decades, and either die
 // or take over the whole river.
 //
+// The terrain (ground.js) decides how far a bank can move, and changes with it.
+//
 // Years are model years.
 
 import { noise, patchSize } from './field.js';
+import { Ground, Near, REPOSE } from './ground.js';
 
 export const STEP_YEARS = 5;      // one stored state every five years
 export const LAST_YEAR = 1000;
@@ -27,6 +30,7 @@ const DEFAULTS = {
   width: 60,            // lower reach, m
   erosion: 2,           // sideways movement of a fast bend, m a year
   downhill: 0.5,        // pull towards lower ground
+  bedload: 0,           // gravel the river can move, m3 a year
   arms: 0,              // side arms the lower reach tries to keep
   sediment: 0,          // brought into the lake, m3 a year
   rise: 0,              // lake level above its present mean, m
@@ -69,18 +73,135 @@ const pairs = p => { const l = []; for (let i = 0; i < p.length; i += 2) l.push(
 
 const NONE = new Float32Array(0);
 
+// Make a profile fall downstream without gaining or losing height overall:
+// neighbours that rise are averaged.
+function falling(z) {
+  const v = [], n = [];
+  for (let i = 0; i < z.length; i++) {
+    let a = z[i], k = 1;
+    while (v.length && v[v.length - 1] < a) { const b = v.pop(), m = n.pop(); a = (a * k + b * m) / (k + m); k += m; }
+    v.push(a); n.push(k);
+  }
+  for (let j = 0, i = 0; j < v.length; j++) for (let k = 0; k < n[j]; k++) z[i++] = v[j];
+  return z;
+}
+
+// Height of the valley floor along a line, spread over the whole map: every
+// place takes the height of the nearest points of the line.
+function valley(p, z, f) {
+  const c = Math.max(40, (f.x1 - f.x0) / 200), w = Math.ceil((f.x1 - f.x0) / c) + 1, h = Math.ceil((f.y1 - f.y0) / c) + 1, g = new Float32Array(w * h), step = Math.max(1, Math.floor(p.length / 1200)) * 2;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = f.x0 + i * c, y = f.y1 - j * c;
+    let a = 0, b = 0;
+    for (let k = 0; k < p.length; k += step) { const d = (p[k] - x) ** 2 + (p[k + 1] - y) ** 2 + 400, q = 1 / (d * d * d); a += q * z[k / 2]; b += q; }
+    g[j * w + i] = a / b;
+  }
+  return (x, y) => {
+    const u = Math.max(0, Math.min(w - 1.001, (x - f.x0) / c)), v = Math.max(0, Math.min(h - 1.001, (f.y1 - y) / c)), i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * w + i;
+    return (g[k] * (1 - a) + g[k + 1] * a) * (1 - b) + (g[k + w] * (1 - a) + g[k + w + 1] * a) * b;
+  };
+}
+
 export class River {
-  constructor(site, field, params, seed) {
+  constructor(site, field, params, seed, ground) {
     this.site = site;
     this.p = Object.assign({}, DEFAULTS, site.defaults, site.lake ? { sediment: site.lake.sediment } : null, params);
     this.k = upperShare(site);
     this.patch = patchSize(site);
     this.seed = seed | 0 || 1;
     this.held = true;                   // the banks
-    this.setField(field);
+    this.setField(field, ground);
   }
 
-  setField(field) { this.field = field; this._lakeBed(); this.reset(); }
+  // ground: the data for Ground, or nothing for a flat plain
+  setField(field, ground) { this.field = field; this.data = ground || null; this._lakeBed(); this.reset(); }
+
+  // Bankfull depth of a channel (Manning, at eight times the mean discharge).
+  _depth(q, W, slope) { return Math.max(.4, Math.min(6, Math.pow(8 * q / W * .035 / Math.sqrt(Math.max(.0003, slope)), .6))); }
+
+  // Water that the channel does not cut into.
+  _skip(x, y) { const c = this._cell(x, y); return this.field.isLake(x, y) || (c >= 0 && this.wasLake[c] > 0); }
+
+  // Bed heights along a line read from the terrain: the lowest ground across
+  // the channel, never rising downstream.
+  _read(p, W) {
+    const n = p.length / 2, z = new Float32Array(n);
+    let low = Infinity;
+    for (let i = 0; i < n; i++) { const v = this.ground.low(p[2 * i], p[2 * i + 1], W * .5); if (v < low) low = v; z[i] = low; }
+    for (let k = 0; k < 3; k++) for (let i = 1; i < n - 1; i++) z[i] = .25 * z[i - 1] + .5 * z[i] + .25 * z[i + 1];
+    return z;
+  }
+  _slope(p, z) { return Math.max(0, z[0] - z[z.length - 1]) / Math.max(1, lengthOf(p)); }
+
+  _startGround(s) {
+    this.ground = null;
+    if (!this.data) return;
+    const S = this.site, G = this.ground = new Ground(this.data), w = s.width, wa = w * this.k;
+    s.zb = this._read(s.b, w); s.za = s.a.length ? this._read(s.a, wa) : NONE;
+    this.slope = [s.a.length ? this._slope(s.a, s.za) : 0, this._slope(s.b, s.zb)];
+    this.depth = [s.a.length ? this._depth(S.upper.q, wa, this.slope[0]) : 0, this._depth(S.lower.q, w, this.slope[1])];
+    // The scan shows the water; the bed lies a little lower.
+    for (const [z, d] of [[s.za, this.depth[0]], [s.zb, this.depth[1]]]) for (let i = 0; i < z.length; i++) z[i] -= .3 * d;
+    // The profile the bed tends to: the smoothed one of today, or of the river
+    // before new ground came down on it.
+    const smooth = (p, z) => { const o = z.slice(), r = Math.max(3, Math.round(z.length * .06)); for (let k = 0; k < 2; k++) { const q = o.slice(); for (let i = 0; i < o.length; i++) { const m = Math.min(r, i, o.length - 1 - i); let t = 0; for (let j = i - m; j <= i + m; j++) t += q[j]; o[i] = t / (2 * m + 1); } } return valley(p, o, S.frame); };
+    this.ref = [s.a.length ? smooth(s.a, s.za) : null, smooth(s.b, s.zb)];
+    if (this.data.before) {
+      const f = this.data.before, near = new Near(f.p, f.z, 60), z = s.zb.slice();
+      for (let i = 0; i < z.length; i++) { const k = near.find(s.b[2 * i], s.b[2 * i + 1], 5); if (k >= 0 && near.d < 260) z[i] = Math.min(z[i], f.z[k]); }
+      this.ref[1] = smooth(s.b, falling(z));
+    }
+    G.carve(this._lines(s), 0, (x, y) => this._skip(x, y));
+    G.start = G.z.slice();
+  }
+  _lines(s) {
+    const L = [{ p: s.b, z: s.zb, width: s.width, depth: this.depth[1] }];
+    if (s.a.length) L.push({ p: s.a, z: s.za, width: s.width * this.k, depth: this.depth[0] });
+    if (s.arms.length) { const near = new Near(s.b, s.zb, s.width * 2); for (const m of s.arms) { const z = new Float32Array(m.pts.length / 2); for (let i = 0; i < z.length; i++) { const k = near.find(m.pts[2 * i], m.pts[2 * i + 1], 6); z[i] = (k < 0 ? this.ground.low(m.pts[2 * i], m.pts[2 * i + 1], 5) : s.zb[k]) + .35 * this.depth[1]; } L.push({ p: m.pts, z, width: m.width, depth: .65 * this.depth[1] }); } }
+    return L;
+  }
+
+  // Bed heights of the moved line. The bed keeps its height, then gravel moves:
+  // where the bed bulges above the profile it tends to, it wears down, and
+  // hollows fill (diffusion, as in Paola and others 1992). High banks have to
+  // be cleared too, which slows the cutting.
+  _profile(p, near, ref, W, depth, slope) {
+    const G = this.ground, n = p.length / 2, z = new Float32Array(n), base = new Float32Array(n), wide = new Float32Array(n), rock = new Float32Array(n);
+    let low = Infinity;
+    for (let i = 0; i < n; i++) {
+      const x = p[2 * i], y = p[2 * i + 1], k = near.find(x, y, 3);
+      let v = k >= 0 && near.d < 3 * W ? near.z[k] : this._skip(x, y) ? low : G.low(x, y, W * .5) - .3 * depth;
+      if (!(v < Infinity)) v = G.low(x, y, W * .5);
+      low = z[i] = v;
+      base[i] = ref ? ref(x, y) : v;
+    }
+    falling(z);
+    if (!ref || !(this.p.bedload > 0) || n < 5) return z;
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), tx = p[2 * b] - p[2 * a], ty = p[2 * b + 1] - p[2 * a + 1], l = Math.hypot(tx, ty) || 1;
+      let h = 0;
+      if (z[i] > base[i]) for (const e of [1, -1]) h += Math.min(40, G.bank(p[2 * i], p[2 * i + 1], -ty / l * e, tx / l * e, z[i], depth, W / 2) - depth);
+      wide[i] = 1 + h / (2 * REPOSE * W);
+      const q = G.cell(p[2 * i], p[2 * i + 1]);
+      rock[i] = q < 0 ? -1e4 : G.g.rock[q];
+    }
+    const D = this.p.bedload / (Math.max(.0005, slope) * W) * STEP_YEARS, cc = new Float64Array(n), dd = new Float64Array(n);
+    dd[0] = z[0] - base[0];
+    for (let i = 1; i < n; i++) {
+      const e = z[i] - base[i];
+      if (i === n - 1) { cc[i] = 0; dd[i] = e; break; }
+      const ha = Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]) || 1, hb = Math.hypot(p[2 * i + 2] - p[2 * i], p[2 * i + 3] - p[2 * i + 1]) || 1;
+      const k = 2 * D / (wide[i] * (ha + hb)), A = -k / ha, B = -k / hb, m = 1 - A - B - A * cc[i - 1];
+      cc[i] = B / m; dd[i] = (e - A * dd[i - 1]) / m;
+    }
+    const out = new Float32Array(n);
+    let e = dd[n - 1];
+    out[n - 1] = z[n - 1];
+    for (let i = n - 2; i >= 0; i--) { e = dd[i] - cc[i] * e; out[i] = base[i] + e; }
+    out[0] = z[0];
+    for (let i = 0; i < n; i++) if (out[i] < rock[i]) out[i] = Math.min(z[i], rock[i]);
+    return falling(out);
+  }
 
   // The lake and all ground it could flood, on a grid. bed0: height against the
   // mean lake level; for land, the level at which the water gets there. NaN:
@@ -123,6 +244,7 @@ export class River {
     this.oxbows = []; this.events = [];
     const s = { t: 0, held: this.held, width: w, b, a: S.upper ? flat(resample(S.upper.line, w * this.k * .5)) : NONE, arms: [], route: 'lake', join: false, bed: [], land: 0, backwater: 0 };
     this._levels(s);
+    this._startGround(s);
     this.states = [s];
     if (S.lake) this.relevel(this.p.rise);
     if (this.p.route === 'old' && S.old) this.reroute('old');
@@ -158,6 +280,7 @@ export class River {
     [A, B] = this._shore(A, B, s.join);
     if (this.states.length > 1 && A.x.length) [A, s.join] = this._breakthrough(A, B, s.width * this.k, s.width, s.join, s.t, true);
     s.a = weave(A); s.b = weave(B); s.land = this._land();
+    this._refit(s, this.last);
     this.states[this.states.length - 1] = s;
   }
 
@@ -197,6 +320,7 @@ export class River {
     if (this.states.length > k + 1) {
       this.states.length = k + 1;
       this.bed = this.bedAt(k);
+      if (this.ground) { this.ground.rewind(this.states.map(s => s.dig), k); this.ground.settle(this._lines(this.last), k, (x, y) => this._skip(x, y)); }
     }
     const now = this.last.t;
     this.oxbows = this.oxbows.filter(o => o.t <= now);
@@ -244,7 +368,20 @@ export class River {
     this.p.route = route;
     const raw = { a: flat(resample(line, wa * .5)), b: s.raw ? s.raw.b : s.b, join };
     const [A, B] = this._shore(split(raw.a), split(raw.b), join);
-    this.states[this.states.length - 1] = Object.assign({}, s, { a: weave(A), b: weave(B), raw, route, join });
+    const next = Object.assign({}, s, { a: weave(A), b: weave(B), raw, route, join });
+    this._refit(next, s);
+    this.states[this.states.length - 1] = next;
+  }
+
+  // Bed heights for lines that were cut or led elsewhere within the same year.
+  _refit(s, from) {
+    if (!this.ground) return;
+    const w = s.width, wa = w * this.k, keep = this.p.bedload;
+    this.p.bedload = 0;
+    const zb = this._profile(s.b, new Near(from.b, from.zb, w), null, w, this.depth[1], this.slope[1]);
+    s.za = s.a.length ? this._profile(s.a, new Near(from.a, from.za, wa), null, wa, this.depth[0], this.slope[0]) : NONE;
+    s.zb = zb;
+    this.p.bedload = keep;
   }
 
   _nearest(b, p) {
@@ -259,11 +396,18 @@ export class River {
     const from = this.last, t = from.t + STEP_YEARS, w = this.p.width, wa = w * this.k, two = from.a.length > 0;
     let A = split(from.a), B = split(from.b), join = from.join, arms = from.arms;
     this.level = from.level;
+    let la = null, lb = null;
+    if (this.ground) {
+      const S = this.site;
+      this.depth = [two ? this._depth(S.upper.q, wa, this.slope[0]) : 0, this._depth(S.lower.q, w, this.slope[1])];
+      lb = new Near(from.b, from.zb, w); la = two ? new Near(from.a, from.za, wa) : null;
+    }
+    this.look = lb;
     if (!this.held) {
       for (let k = 0; k < STEP_YEARS; k++) {
         const year = from.t + k;
-        B = this._cutoffs(this._respace(this._migrate(B, w, year, 0, 500, 500), w), w, t);
-        if (two) A = this._cutoffs(this._respace(this._migrate(A, wa, year, 50, 400, join ? 250 : 120), wa), wa, t);
+        B = this._cutoffs(this._respace(this._migrate(B, w, year, 0, 500, 500, lb, this.ground ? this.depth[1] : 0), w), w, t);
+        if (two) A = this._cutoffs(this._respace(this._migrate(A, wa, year, 50, 400, join ? 250 : 120, la, this.ground ? this.depth[0] : 0), wa), wa, t);
       }
       if (two) [A, join] = this._breakthrough(A, B, wa, w, join, t);
       if (this.p.arms > 0 || arms.length) [B, arms] = this._arms(B, arms, w, t);
@@ -284,18 +428,40 @@ export class River {
       }
     }
     s.a = weave(A); s.b = weave(B); s.land = this._land();
+    s.cut = from.cut || 0; s.fill = from.fill || 0;
+    if (this.ground) {
+      if (this.held) { this._refit(s, from); s.dig = null; }
+      else {
+        s.zb = this._profile(s.b, lb, this.ref[1], w, this.depth[1], this.slope[1]);
+        s.za = two ? this._profile(s.a, la, from.route === 'old' ? null : this.ref[0], wa, this.depth[0], this.slope[0]) : NONE;
+        s.dig = this.ground.carve(this._lines(s), this.states.length, (x, y) => this._skip(x, y), this.seed + 77);
+        s.cut += s.dig.cut; s.fill += s.dig.fill;
+      }
+    }
     this.states.push(s);
   }
 
-  // New land is soft. Open water holds the line of the channel.
+  // Could a side arm run here? Only over ground little higher than the river.
   _hold(x, y) {
-    const c = this._cell(x, y);
+    const c = this._cell(x, y), G = this.ground;
     if (c >= 0 && this.wasLake[c]) return this.bed[c] >= this.level - WET ? 0 : 1;
     if (c >= 0 && this.bed[c] < this.level - WET) return 1;
-    return this.field.hold(x, y);
+    if (!G) return this.field.hold(x, y);
+    if (this.field.edge(x, y) || G.wall(x, y)) return 1;
+    const q = G.cell(x, y), k = this.look.find(x, y, 10);
+    return q < 0 || k < 0 || G.z[q] > this.look.z[k] + 1.7 * this.depth[1] + .3 ? 1 : 0;
   }
 
-  _migrate(R, W, year, salt, lockIn, lockOut) {
+  // How easily the bank on this side moves back, 0..1.
+  _give(x, y, ux, uy, W, bed, depth) {
+    const r = W * .6, px = x + ux * r, py = y + uy * r, c = this._cell(px, py);
+    if (c >= 0 && this.wasLake[c]) return this.bed[c] >= this.level - WET && !(this.ground && this.ground.wall(px, py)) ? 1 : 0;   // new land is soft
+    if (c >= 0 && this.bed[c] < this.level - WET) return 0;                          // open water holds the channel's line
+    if (this.field.edge(px, py)) return 0;
+    return this.ground ? this.ground.give(x, y, ux, uy, bed, depth, W / 2) : 1 - this.field.hold(px, py);
+  }
+
+  _migrate(R, W, year, salt, lockIn, lockOut, near, depth) {
     const X = R.x, Y = R.y, n = X.length, E = this.p.erosion / 1.3, F = this.field;
     lockIn = Math.min(lockIn, 8 * W); lockOut = Math.min(lockOut, 8 * W);
     const reach = 1.5 * W;              // how far downstream a bend is felt
@@ -312,7 +478,7 @@ export class River {
       c[i] = wc / (1 + Math.pow(Math.abs(wc) / 0.5, 2.5));
     }
     let up = 0, s = 0;
-    const mx = new Float64Array(n), my = new Float64Array(n);
+    const mx = new Float64Array(n), my = new Float64Array(n), left = new Float64Array(n), right = new Float64Array(n);
     for (let i = 1; i < n - 1; i++) {
       const d = Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]);
       s += d;
@@ -323,26 +489,29 @@ export class River {
       let v = -E * 5.5 * (2.1 * up - cs);
       // Banks differ in strength from place to place ...
       v *= 0.5 + noise(X[i] / this.patch, Y[i] / this.patch, this.seed);
-      if (F.loose(X[i], Y[i])) v *= F.looseBy;
       // ... and small disturbances shift slowly over the decades.
       v += E * 0.45 * (noise(s / (2.6 * W), year / 45, this.seed + 7 + salt) - 0.5) * 2;
       const g = F.grad(X[i], Y[i]);
       v -= E * this.p.downhill * Math.max(-1, Math.min(1, 30 * (g[0] * nx[i] + g[1] * ny[i])));
       v = Math.max(-3 * E, Math.min(3 * E, v));
-      const dir = v > 0 ? 1 : -1;
-      v *= 1 - this._hold(X[i] + nx[i] * dir * W * 0.6, Y[i] + ny[i] * dir * W * 0.6);
+      const at = near ? near.find(X[i], Y[i], 4) : -1, bed = at < 0 ? 0 : near.z[at];
+      left[i] = this._give(X[i], Y[i], nx[i], ny[i], W, bed, depth);
+      right[i] = this._give(X[i], Y[i], -nx[i], -ny[i], W, bed, depth);
+      v *= v > 0 ? left[i] : right[i];
       const end = Math.min(1, s / lockIn, Math.max(0, total - s) / lockOut);
       v *= end * end * (3 - 2 * end);
       mx[i] = nx[i] * v; my[i] = ny[i] * v;
     }
     for (let i = 1; i < n - 1; i++) {
-      X[i] += 0.25 * mx[i - 1] + 0.5 * mx[i] + 0.25 * mx[i + 1];
-      Y[i] += 0.25 * my[i - 1] + 0.5 * my[i] + 0.25 * my[i + 1];
+      const ux = 0.25 * mx[i - 1] + 0.5 * mx[i] + 0.25 * mx[i + 1], uy = 0.25 * my[i - 1] + 0.5 * my[i] + 0.25 * my[i + 1];
+      // Neighbours may drag a point along, but not into a bank that holds.
+      const v = ux * nx[i] + uy * ny[i], most = 3 * E * (v > 0 ? left[i] : right[i]), k = Math.abs(v) > most ? most / Math.abs(v) : 1;
+      X[i] += ux * k; Y[i] += uy * k;
     }
     // Undo kinks, which form where the river is pressed against firm ground.
     for (let i = 1; i < n - 1; i++) {
       const ax = X[i] - X[i - 1], ay = Y[i] - Y[i - 1], bx = X[i + 1] - X[i], by = Y[i + 1] - Y[i];
-      if (Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) > 0.9) { X[i] = 0.5 * X[i] + 0.25 * (X[i - 1] + X[i + 1]); Y[i] = 0.5 * Y[i] + 0.25 * (Y[i - 1] + Y[i + 1]); }
+      if (Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) > 0.9 && (ax * by - ay * bx > 0 ? left[i] : right[i]) > .02) { X[i] = 0.5 * X[i] + 0.25 * (X[i - 1] + X[i + 1]); Y[i] = 0.5 * Y[i] + 0.25 * (Y[i - 1] + Y[i + 1]); }
     }
     return R;
   }
@@ -376,7 +545,7 @@ export class River {
         for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) {
           const cell = grid.get((gx + u) * 100003 + gy + v);
           if (!cell) continue;
-          for (const j of cell) if (i - j > gap && Math.hypot(X[i] - X[j], Y[i] - Y[j]) < near) { a = j; b = i; break search; }
+          for (const j of cell) if (i - j > gap && Math.hypot(X[i] - X[j], Y[i] - Y[j]) < near && !(this.ground && this.ground.wallBetween(X[i], Y[i], X[j], Y[j]))) { a = j; b = i; break search; }
         }
         const key = gx * 100003 + gy, cell = grid.get(key);
         if (cell) cell.push(i); else grid.set(key, [i]);

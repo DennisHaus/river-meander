@@ -1,11 +1,15 @@
 // terrain.js: loads the ground from swisstopo and prepares it.
 //
-// swissALTIRegio (10 m grid, filled in to 5 m for small places) is one large cloud optimised GeoTIFF. Only the
-// tiles under the chosen place are fetched, straight from data.geo.admin.ch.
+// Large places: swissALTIRegio, 10 m grid, one cloud optimised GeoTIFF of which
+// only the tiles under the place are fetched. Small places: swissALTI3D, 2 m
+// grid, one file per square kilometre. Straight from data.geo.admin.ch.
 
 import { makeField, patchSize, FREE, FIRM, noise } from './field.js';
+import { fetchCover, fetchGeology, groundData } from './rock.js';
+import { onGrid } from './own.js';
+import { resample } from './sim.js';
 
-const GEOTIFF = 'https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm';
+const GEOTIFF = 'https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm';
 const SOURCE = 'https://data.geo.admin.ch/ch.swisstopo.swissaltiregio/swissaltiregio/swissaltiregio_2056_5728.tif';
 
 export const FLOOD_STEP = 0.05;            // metres per grey value
@@ -48,27 +52,56 @@ async function fetchHeights() {
   return out;
 }
 
-// Newer ground for a part of the frame, for example after a landslide.
-let loose = null;
-async function applyPatch(z) {
-  const p = site.patch;
-  loose = null;
-  if (!p) return z;
-  const r = await fetch(new URL(p.url, import.meta.url));
-  if (!r.ok) throw new Error('patch ' + r.status);
-  const d = new Int16Array(await r.arrayBuffer());
-  return patched(z, d);
+// LV95 to longitude and latitude (swisstopo's approximation, good to a metre).
+function degrees(e, n) {
+  const y = (e - 2600000) / 1e6, x = (n - 1200000) / 1e6;
+  return [(2.6779094 + 4.728982 * y + .791484 * y * x + .1306 * y * x * x - .0436 * y * y * y) * 100 / 36,
+    (16.9023892 + 3.238272 * x - .270978 * y * y - .002528 * x * x - .0447 * y * y * x - .014 * x * x * x) * 100 / 36];
 }
-export function patched(z, d) {
-  const p = site.patch;
-  loose = new Uint8Array(W * H);
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const a = Math.floor((FRAME.x0 + (i + .5) * C - p.x0) / p.cell), b = Math.floor((p.y1 - FRAME.y1 + (j + .5) * C) / p.cell);
-    if (a < 0 || b < 0 || a >= p.w || b >= p.h || d[b * p.w + a] < -30000) continue;
-    z[j * W + i] = d[b * p.w + a] / 10; loose[j * W + i] = 1;
+
+// The 2 m terrain over the coarse one. Returns how many square kilometres came.
+async function fetchFine(z) {
+  const { fromUrl } = await import(GEOTIFF);
+  const a = degrees(E0 + FRAME.x0 + 5, N0 + FRAME.y0 + 5), b = degrees(E0 + FRAME.x1 - 5, N0 + FRAME.y1 - 5), files = new Map();
+  let url = `https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissalti3d/items?limit=100&bbox=${[...a, ...b].map(v => v.toFixed(5)).join(',')}`;
+  for (let k = 0; k < 6 && url; k++) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('swissALTI3D ' + r.status);
+    const j = await r.json();
+    for (const f of j.features) {
+      const m = /_(\d{4})_(\d{4})-(\d{4})$/.exec(f.id);
+      if (!m) continue;
+      const x = Object.values(f.assets).map(v => v.href).find(h => /_2_2056_5728\.tif$/.test(h)), key = m[2] + '-' + m[3], old = files.get(key);
+      if (x && (!old || old.year < +m[1])) files.set(key, { year: +m[1], url: x, e: m[2] * 1000, n: m[3] * 1000 + 1000 });
+    }
+    url = (j.links.find(l => l.rel === 'next') || {}).href;
   }
-  return z;
+  const todo = [...files.values()].filter(t => t.e < E0 + FRAME.x1 && t.e + 1000 > E0 + FRAME.x0 && t.n > N0 + FRAME.y0 && t.n - 1000 < N0 + FRAME.y1), years = [];
+  let i = 0, good = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (i < todo.length) {
+      const t = todo[i++];
+      try {
+        const image = await (await fromUrl(t.url)).getImage(), w = image.getWidth(), h = image.getHeight(), [d] = await image.readRasters({ samples: [0] });
+        for (let q = 0; q < h; q++) {
+          const y = Math.floor((N0 + FRAME.y1 - t.n) / C + q);
+          if (y < 0 || y >= H) continue;
+          for (let p = 0; p < w; p++) { const x = Math.floor((t.e - E0 - FRAME.x0) / C + p), v = d[q * w + p]; if (x >= 0 && x < W && v > 0 && v < 5000) z[y * W + x] = v; }
+        }
+        good++; years.push(t.year);
+      } catch (e) { console.warn(t.url, e); }
+    }
+  }));
+  if (!good) throw new Error('swissALTI3D');
+  return { good, of: todo.length, years: [Math.min(...years), Math.max(...years)] };
 }
+
+// Newer ground for a part of the frame, for example after a landslide.
+export function patched(z, d) {
+  const p = site.patch, g = { kind: 'grid', x0: p.x0, y1: p.y1, cx: p.cell, cy: p.cell, w: p.w, h: p.h, z: Float32Array.from(d, v => v < -30000 ? NaN : v / 10) };
+  return laid(z, onGrid(g, FRAME.x0, FRAME.y1, C, W, H));
+}
+export const laid = (z, over) => { const o = z.slice(); for (let i = 0; i < o.length; i++) if (over[i] === over[i]) o[i] = over[i]; return o; };
 
 // How high the ground stands above the river nearby. Without the
 // fall of the valley, old channels show up.
@@ -174,53 +207,67 @@ function blur(a, w, h, r) {
 // What the river feels: the ground on a 40 m grid, smoothed so far that dams,
 // roads and the canals themselves no longer count.
 function fieldData(rem, flood) {
-  const k = 4, w = W / k, h = H / k, g = new Float32Array(w * h), wet = new Float32Array(w * h).fill(99), all = new Uint8Array(16), soft = loose ? new Uint8Array(w * h) : null, lake = lowerLake(w, h);
+  const k = 4, w = W / k, h = H / k, g = new Float32Array(w * h), wet = new Float32Array(w * h).fill(99), all = new Uint8Array(16), lake = lowerLake(w, h);
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     let s = 0, n = 0;
-    for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) { const c = (j * k + v) * W + i * k + u; s += clamp(rem[c], -6, 60) * (loose && loose[c] && rem[c] > 0 ? site.patch.soften : 1); if (!flood[c]) n++; }
+    for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) { const c = (j * k + v) * W + i * k + u; s += clamp(rem[c], -6, 60); if (!flood[c]) n++; }
     g[j * w + i] = s / 16;
     if (n > 8) lake[j * w + i] = 255;
-    if (soft && loose[(j * k + 2) * W + i * k + 2]) soft[j * w + i] = 1;
     // The lake gets here when more than half of the cell is under water.
     for (let v = 0, q = 0; v < k; v++) for (let u = 0; u < k; u++) all[q++] = flood[(j * k + v) * W + i * k + u];
     all.sort();
     if (all[8] < 255) wet[j * w + i] = all[8] * FLOOD_STEP;
   }
   blur(g, w, h, 2);
-  return { frame: { x0: FRAME.x0, x1: FRAME.x1, y0: FRAME.y0, y1: FRAME.y1 }, cell: 4 * C, w, h, above: g, lake, flood: wet, loose: soft, looseBy: site.patch ? site.patch.loose : 1 };
+  return { frame: { x0: FRAME.x0, x1: FRAME.x1, y0: FRAME.y0, y1: FRAME.y1 }, cell: 4 * C, w, h, above: g, lake, flood: wet };
 }
 
-export function prepare(z) {
+// z: the ground; before: the ground without new deposits, or null.
+export function prepare(z, before, cover, geology) {
   const rem = aboveRiver(z), flood = floodMap(z), lower = lowerLake(W, H);
+  const floor = new Float32Array(W * H);
+  for (let i = 0; i < floor.length; i++) floor[i] = z[i] - rem[i];
   // For the picture: r light on the slopes, g light on the plain (relief times
   // ten), b height above the river, a the lower lake.
-  const tex = new Uint8Array(W * H * 4);
   const lx = -0.5, ly = 0.5, lz = 0.7071;            // light from the north-west
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const c = j * W + i;
-    const sx = (z[j * W + Math.min(W - 1, i + 1)] - z[j * W + Math.max(0, i - 1)]) / (2 * C);
-    const sy = (z[Math.max(0, j - 1) * W + i] - z[Math.min(H - 1, j + 1) * W + i]) / (2 * C);
-    const lit = k => { const a = -sx * k, b = -sy * k; return clamp((a * lx + b * ly + lz) / Math.sqrt(a * a + b * b + 1), 0, 1); };
-    tex[4 * c] = 255 * lit(1.2);
-    tex[4 * c + 1] = 255 * lit(10);
-    tex[4 * c + 2] = clamp((rem[c] + 8) / 0.15, 0, 255);
-    tex[4 * c + 3] = lower[c];
+  function picture(g, i0, j0, w, h) {
+    const tex = new Uint8Array(w * h * 4);
+    for (let j = j0, o = 0; j < j0 + h; j++) for (let i = i0; i < i0 + w; i++, o += 4) {
+      const c = j * W + i;
+      const sx = (g[j * W + Math.min(W - 1, i + 1)] - g[j * W + Math.max(0, i - 1)]) / (2 * C);
+      const sy = (g[Math.max(0, j - 1) * W + i] - g[Math.min(H - 1, j + 1) * W + i]) / (2 * C);
+      const a = -sx * 1.2, b = -sy * 1.2, p = -sx * 10, q = -sy * 10;
+      tex[o] = 255 * clamp((a * lx + b * ly + lz) / Math.sqrt(a * a + b * b + 1), 0, 1);
+      tex[o + 1] = 255 * clamp((p * lx + q * ly + lz) / Math.sqrt(p * p + q * q + 1), 0, 1);
+      tex[o + 2] = clamp((g[c] - floor[c] + 8) / 0.15, 0, 255);
+      tex[o + 3] = lower[c];
+    }
+    return tex;
   }
-  const field = makeField(fieldData(rem, flood));
+  const field = makeField(fieldData(rem, flood)), data = groundData(site, C, W, H, z, before, cover, geology);
+  if (site.before && before) {
+    const l = resample(site.before, 20), zz = new Float32Array(l.length);
+    let low = Infinity;
+    l.forEach((p, i) => { const c = clamp(Math.floor((FRAME.y1 - p[1]) / C), 0, H - 1) * W + clamp(Math.floor((p[0] - FRAME.x0) / C), 0, W - 1); low = Math.min(low, before[c]); zz[i] = low; });
+    data.before = { p: Float32Array.from(l.flat()), z: zz };
+  }
   return {
-    w: W, h: H, tex, flood, field,
-    at(x, y) {
+    w: W, h: H, cell: C, tex: picture(z, 0, 0, W, H), picture, flood, field, data, floor,
+    at(x, y, now) {
       const i = Math.floor((x - FRAME.x0) / C), j = Math.floor((FRAME.y1 - y) / C);
       if (i < 0 || j < 0 || i >= W || j >= H) return null;
-      const c = j * W + i;
-      return { z: z[c], above: rem[c], flood: flood[c], lake: lower[c] > 127 || !flood[c] };
+      const c = j * W + i, g = now || z;
+      return { z: g[c], was: z[c], above: g[c] - floor[c], flood: flood[c], lake: lower[c] > 127 || !flood[c], rock: data.rock[c] };
     },
-    // How firmly the model's ground holds: white free, dark firm.
-    resistance(seed) {
-      const d = field.data, px = new Uint8Array(d.w * d.h * 4);
+    // How firmly the model's ground holds: light free, dark firm.
+    resistance(seed, depth) {
+      const d = field.data, px = new Uint8Array(d.w * d.h * 4), patch = patchSize(site);
       for (let j = 0, c = 0; j < d.h; j++) for (let i = 0; i < d.w; i++, c++) {
-        const x = FRAME.x0 + (i + .5) * 4 * C, y = FRAME.y1 - (j + .5) * 4 * C, patch = patchSize(site);
-        const free = Math.min(1, (1 - field.hold(x, y)) * (.5 + noise(x / patch, y / patch, seed)) / 1.5 * (field.loose(x, y) ? 1.3 : .85));
+        const x = FRAME.x0 + (i + .5) * 4 * C, y = FRAME.y1 - (j + .5) * 4 * C, k = (j * 4 + 2) * W + i * 4 + 2, up = Math.max(0, z[k] - floor[k]);
+        let free = depth / (depth + up);
+        if (data.geo) free *= data.geo[Math.min(data.gh - 1, Math.floor((j + .5) * 4 * C / data.gcell)) * data.gw + Math.min(data.gw - 1, Math.floor((i + .5) * 4 * C / data.gcell))] / 100;
+        if (data.rock[k] > floor[k] + .6 * depth || field.edge(x, y) || (data.walls && data.walls[k])) free = 0;
+        free *= .6 + .4 * noise(x / patch, y / patch, seed);
         px.set([28 + 194 * free, 30 + 160 * free, 34 + 110 * free, 255], c * 4);
       }
       return { w: d.w, h: d.h, px };
@@ -228,7 +275,30 @@ export function prepare(z) {
   };
 }
 
-export const loadTerrain = async () => prepare(await applyPatch(await fetchHeights()));
+// Everything under the river. `tell` hears what is being loaded, `got` lists
+// what came and what did not.
+export async function loadTerrain(tell) {
+  const got = { missing: [] }, box = [E0 + FRAME.x0, N0 + FRAME.y0, E0 + FRAME.x1, N0 + FRAME.y1];
+  let z = site.z, before = null, cover = null, geology = null;
+  const extra = site.local ? [] : [fetchCover(box).then(c => { cover = c; }, e => { console.warn(e); got.missing.push('swissBEDROCK'); })];
+  if (!site.local && (FRAME.x1 - FRAME.x0) < 7000) extra.push(fetchGeology(box).then(g => { geology = g; }, e => { console.warn(e); got.missing.push('GeoCover'); }));
+  if (!z) {
+    tell('Loading terrain from swisstopo');
+    z = await fetchHeights();
+    if (C <= 2) {
+      tell('Loading the 2 m terrain, about 20 MB');
+      try { got.fine = await fetchFine(z); if (got.fine.good < got.fine.of) got.missing.push('part of the 2 m terrain'); } catch (e) { console.warn(e); got.missing.push('the 2 m terrain'); }
+    }
+  }
+  if (site.patch) {
+    const r = await fetch(new URL(site.patch.url, import.meta.url));
+    if (!r.ok) throw new Error('patch ' + r.status);
+    before = z; z = patched(z, new Int16Array(await r.arrayBuffer()));
+  }
+  tell('Loading bedrock and geology');
+  await Promise.all(extra);
+  return { ...prepare(z, before, cover, geology), z, before, cover, geology, got };
+}
 
 // Without terrain: a flat plain with no lake.
 export const flatField = () => {

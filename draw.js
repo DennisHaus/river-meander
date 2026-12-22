@@ -80,7 +80,7 @@ void main() {
   vec2 g = vec2((p.x - frame.x) / (frame.z - frame.x), (frame.w - p.y) / (frame.w - frame.y));
   float inside = step(0., g.x) * step(g.x, 1.) * step(0., g.y) * step(g.y, 1.);
   vec3 c = vec3(.055, .07, .085);
-  float lake = 0.;
+  float lake = 0., light = 1.;
   if (hasGround > .5) {
     vec4 t = texture(ground, g);
     float above = t.b * 255. * .15 - 8.;
@@ -90,6 +90,7 @@ void main() {
     low *= .45 + .8 * t.g;
     c = mix(hill, low, plain);
     lake = t.a;
+    light = .30 + 1.0 * t.r;
   }
   if (underMode > .5) {
     vec3 m = texture(under, g).rgb;
@@ -119,7 +120,7 @@ void main() {
     float age = max(0., now - (v - 1.) * 5.);
     float ridge = .9 + .16 * smoothstep(.25, .75, abs(fract((v - 1.) / 5.) * 2. - 1.));   // one ridge every 25 years
     float a = mix(.95, .62, smoothstep(0., 700., age)) * (underMode > .5 ? .8 : 1.);
-    c = mix(c, scar(age) * ridge, a * cover * (1. - lake));
+    c = mix(c, scar(age) * ridge * light, a * cover * (1. - lake));
   }
   o = vec4(c * inside, 1);
 }`;
@@ -196,6 +197,14 @@ export class Drawing {
     gl.generateMipmap(gl.TEXTURE_2D);
     this._filter(gl.LINEAR_MIPMAP_LINEAR);
     this.hasGround = true;
+  }
+
+  // Parts of the ground that the river has changed: [x, y, w, h, pixels].
+  changeGround(parts) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.ground);
+    for (const [x, y, w, h, px] of parts) gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.generateMipmap(gl.TEXTURE_2D);
   }
 
   // mode: 0 none, 1 a printed map (inverted for the dark ground), 2 a photograph,
