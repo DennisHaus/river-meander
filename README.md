@@ -1,38 +1,36 @@
 # Linth Released
 
-What would the Linth do between Walensee and Obersee if its banks were released? A meandering river model on swisstopo terrain, in the browser.
-
-It starts with today's canal. The bank switch releases the river, and holds it again wherever it has got to. The time slider runs over 1000 model years, and every place the river has left stays visible as a scar.
+What would the Linth do between Mollis, the Walensee and the Obersee if its banks were released? A river and delta model on swisstopo terrain, in the browser. `method.html` explains the model, the parameters, the ground and how far to trust the result.
 
 ## Files
 
 | File | What it does |
 | --- | --- |
-| `sim.js` | The river model. No browser code, so it also runs in Node |
-| `terrain.js` | Loads the ground from swisstopo and prepares it for the model and the map |
+| `index.html`, `style.css`, `app.js` | The page, its look and its controls |
+| `method.html` | How it works, with sources |
+| `sim.js` | The model: two river reaches, cut-offs, breakthrough, delta, backwater. No browser code |
+| `field.js` | The ground as the river feels it |
+| `worker.js` | Calculates 60 courses in the background for the likelihood map |
+| `terrain.js` | Loads the ground from swisstopo; flood map of the Walensee |
 | `draw.js` | The map, in WebGL 2 |
-| `app.js` | Controls, timeline, lettering |
-| `data.js` | Canal, other water, lakes and place names |
+| `data.js` | Canals, old bed, lake depths, other water, place names |
 
-There is no build step. Any static web server works, for example `python3 -m http.server`.
+There is no build step. Any static web server works, for example `python3 -m http.server`. Opening `index.html` directly from the disk does not work, because browsers block modules there.
 
-## The model
+## Settings in the code
 
-- Each point of the river moves sideways according to the curvature there and upstream: Howard, A. D. and Knutson, T. R. (1984), Sufficient conditions for river meandering, *Water Resources Research* 20(11).
-- Very tight bends slow down, after Hickin, E. J. and Nanson, G. C. (1975), The character of channel migration on the Beatton River, *GSA Bulletin* 86(4).
-- Where two parts of the river touch, the loop is cut off and becomes an oxbow that silts up over 320 model years.
-- Valley sides (from about 6 m above the canal, fully from 13 m) and lakes stop the river. Lower ground attracts it. For this the terrain is smoothed, so that dams, roads and the canal do not count.
+| Where | Name | Meaning |
+| --- | --- | --- |
+| `sim.js` | `DEFAULTS` | Start values of the parameters |
+| `sim.js` | `FORESET` | Slope of the delta front |
+| `field.js` | `FREE`, `FIRM` | Height above the river where ground begins to resist, and where it holds |
+| `app.js` | `COURSES` | Number of courses in the likelihood map |
+| `worker.js` | `spread(...)` | How far width, erosion and sediment vary between courses |
 
-## Limits
-
-This is a thinking tool, not a forecast. There is no discharge, sediment, flooding, vegetation or groundwater. The river does not braid. It ignores buildings and infrastructure. Model years have not been calibrated against historical courses.
-
-## Another river
-
-Change `CANAL`, `WATER`, `LAKES` and `PLACES` in `data.js` and `FRAME` in `terrain.js`. The width and height of `FRAME` must be multiples of 40 m.
+The table of likelihoods in `method.html` was calculated with the start values. If you change them, calculate it again.
 
 ## Sources
 
-Terrain: swissALTIRegio (10 m), streamed from data.geo.admin.ch. Water: swissTLM3D. Names: swissNAMES3D. Dufour map, Siegfried map, national map and SWISSIMAGE: wms.geo.admin.ch. © swisstopo.
+Terrain: swissALTIRegio (10 m), streamed from data.geo.admin.ch. Lake bed: swissBATHY3D. Water: swissTLM3D. Names: swissNAMES3D. Historical maps, GeoCover, national map, SWISSIMAGE: wms.geo.admin.ch. © swisstopo. Lake level and discharge: FOEN.
 
-Inspired by [River Scars](https://rivers.roberthodgin.com/) by Robert Hodgin. No code was taken from it.
+Inspired by [River Scars](https://rivers.roberthodgin.com/) by Robert Hodgin. No code was taken from it. The look follows the Spatial Library Brinzauls.

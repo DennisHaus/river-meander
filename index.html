@@ -5,79 +5,121 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Linth Released</title>
-  <meta name="description" content="What would the Linth do between Walensee and Obersee if its banks were released? A meandering river model on swisstopo terrain.">
+  <meta name="description" content="What would the Linth do between Mollis, the Walensee and the Obersee if its banks were released? A river and delta model on swisstopo terrain.">
+  <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <main id="stage">
-    <canvas id="map" tabindex="0" aria-label="Map of the Linth plain. Drag to move, scroll to zoom, or use the arrow, plus and minus keys."></canvas>
+<body class="app">
+  <main class="viewer">
+    <canvas id="map" tabindex="0" aria-label="Map of the Linth plain and the Walensee. Drag to move, scroll to zoom, or use the arrow, plus and minus keys."></canvas>
     <canvas id="labels" aria-hidden="true"></canvas>
 
-    <header id="title">
-      <h1>Linth Released</h1>
-      <p>The canal between Walensee and Obersee dates from the Linth correction of 1807 to 1816. Release its banks and the river starts to move.</p>
-    </header>
+    <div class="viewer-status" role="status"><span id="dot" class="status-dot status-loading"></span><span id="status">Loading terrain from swisstopo</span></div>
 
-    <section id="panel" aria-label="Settings">
-      <button id="banks" type="button" role="switch" aria-checked="true">
-        <span class="switch" aria-hidden="true"><i></i></span>
-        <span id="banks-text">Banks held</span>
-      </button>
+    <div class="legend" id="legend"></div>
 
-      <dl id="stats">
-        <div><dt>River length</dt><dd id="s-length"></dd></div>
-        <div><dt>Loops cut off</dt><dd id="s-cuts"></dd></div>
-        <div><dt>Ground reworked</dt><dd id="s-area"></dd></div>
-      </dl>
-
-      <label class="slide"><span>Channel width</span><output id="o-width"></output>
-        <input id="width" type="range" min="40" max="140" step="5" value="60"></label>
-      <label class="slide"><span>Bank erosion</span><output id="o-erosion"></output>
-        <input id="erosion" type="range" min="0.5" max="6" step="0.25" value="2"></label>
-      <p class="note">Changes apply from the year shown onwards.</p>
-
-      <fieldset id="under">
-        <legend>Ground</legend>
-        <label><input type="radio" name="under" value="" checked><span>Terrain</span></label>
-        <label><input type="radio" name="under" value="ch.swisstopo.hiks-dufour"><span>Dufour map</span></label>
-        <label><input type="radio" name="under" value="ch.swisstopo.hiks-siegfried"><span>Siegfried map</span></label>
-        <label><input type="radio" name="under" value="ch.swisstopo.pixelkarte-grau"><span>Map today</span></label>
-        <label><input type="radio" name="under" value="ch.swisstopo.swissimage"><span>Aerial image</span></label>
-      </fieldset>
-
-      <div class="row">
-        <button id="other" type="button">Another course</button>
-        <button id="restart" type="button">Back to canal</button>
-        <button id="save" type="button">Save image</button>
-        <button id="about-open" type="button">About</button>
-      </div>
-    </section>
-
-    <p id="status" role="status">Loading terrain from swisstopo</p>
+    <div class="viewer-toolbar" role="group" aria-label="Map view">
+      <button type="button" data-zoom=".7" aria-label="Zoom in">+</button>
+      <button type="button" data-zoom="1.43" aria-label="Zoom out">−</button>
+      <button type="button" data-fit="plain">Plain</button>
+      <button type="button" data-fit="mollis">Mollis and delta</button>
+      <button type="button" data-fit="lake">Walensee</button>
+    </div>
   </main>
 
-  <footer id="time">
-    <button id="play" type="button">Play</button>
-    <div id="track">
-      <div id="ticks" aria-hidden="true"></div>
-      <input id="year" type="range" min="0" max="1000" step="5" value="0" aria-label="Model year">
+  <aside class="side">
+    <header class="topbar">
+      <div class="eyebrow">© ETH ZURICH</div>
+      <h1 class="brand-title">Linth<br>Released</h1>
+      <p class="brand-subtitle">What the Linth might do between Mollis, the Walensee and the Obersee without its canals | model on swisstopo terrain | beta version</p>
+      <div class="topbar-actions">
+        <a class="button" href="method.html">Read me</a>
+        <button id="save" type="button">Export PNG</button>
+        <button id="other" type="button">Another course</button>
+        <button id="restart" type="button">Back to canal</button>
+      </div>
+    </header>
+
+    <div class="panels">
+      <section class="block">
+        <button id="banks" type="button" role="switch" aria-checked="true">
+          <span class="switch" aria-hidden="true"><i></i></span><span id="banks-text">Banks held</span>
+        </button>
+        <dl id="stats"></dl>
+      </section>
+
+      <details open>
+        <summary><span class="panel-title">View</span><span class="panel-subtitle" id="sub-view"></span></summary>
+        <div class="body">
+          <div class="choice" id="view">
+            <label><input type="radio" name="view" value="one" checked><span>One course</span></label>
+            <label><input type="radio" name="view" value="many"><span>Likelihood</span></label>
+          </div>
+          <p class="text" id="view-text"></p>
+        </div>
+      </details>
+
+      <details open>
+        <summary><span class="panel-title">Walensee</span><span class="panel-subtitle" id="sub-lake"></span></summary>
+        <div class="body">
+          <div class="slide"><label for="rise">Lake level</label><output id="o-rise"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-rise" aria-label="About the lake level">?</button>
+            <input id="rise" type="range" min="0" max="6" step="0.1" value="0"></div>
+          <div class="quick"><button type="button" data-rise="0">Mean today</button><button type="button" data-rise="5.5">Before 1811</button></div>
+          <p class="why" id="w-rise" hidden>Height above today’s mean, 419.0 m. The lake has no weir and rises and falls by itself. Before the Linth correction it stood about 5.5 m higher. Water spreads wherever the terrain lets it in, and a dam keeps it out until it is overtopped. If the released river grows longer, it falls less steeply and backs up the lake by a few decimetres. The model adds this.</p>
+          <div class="slide"><label for="sediment">Sediment into the lake</label><output id="o-sediment"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-sediment" aria-label="About the sediment">?</button>
+            <input id="sediment" type="range" min="0" max="300" step="10" value="130"></div>
+          <p class="why" id="w-sediment" hidden>What the Linth leaves in the Walensee each year. Surveys of the lake bed in 1931 and 1979 gave about 130,000 m³. The model builds the delta from it, with the slope the delta front has today. Part of the real load is fine mud that settles far out, so the new land is an upper estimate. The delta also grows while the banks are held, as it does now.</p>
+          <div class="field"><span>Linth below Mollis</span>
+            <div class="choice" id="route">
+              <label><input type="radio" name="route" value="lake" checked><span>Into the lake</span></label>
+              <label><input type="radio" name="route" value="old"><span>Bed before 1811</span></label>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details open>
+        <summary><span class="panel-title">River</span><span class="panel-subtitle">Changes apply from the year shown</span></summary>
+        <div class="body">
+          <div class="slide"><label for="width">Channel width</label><output id="o-width"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-width" aria-label="About the channel width">?</button>
+            <input id="width" type="range" min="40" max="140" step="5" value="60"></div>
+          <p class="why" id="w-width" hidden>Width of the river below the Walensee. It sets the size of everything: bends and loops grow in proportion to it. Above the lake the river is 0.76 times as wide, because it carries less water. A wider river stands for more discharge.</p>
+          <div class="slide"><label for="erosion">Bank erosion</label><output id="o-erosion"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-erosion" aria-label="About bank erosion">?</button>
+            <input id="erosion" type="range" min="0.5" max="6" step="0.25" value="2"></div>
+          <p class="why" id="w-erosion" hidden>How far a fast bend moves sideways in a year. It sets the pace, hardly the shape: twice the erosion shows roughly the same landscape in half the time. Loose gravel and sand would mean a high value, clay, roots and riprap a low one.</p>
+          <div class="slide"><label for="downhill">Pull of low ground</label><output id="o-downhill"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-downhill" aria-label="About the pull of low ground">?</button>
+            <input id="downhill" type="range" min="0" max="2" step="0.1" value="0.5"></div>
+          <p class="why" id="w-downhill" hidden>How strongly the river drifts towards the lower side of the plain. At 0 only its own bends move it. At high values it searches out the old hollows.</p>
+        </div>
+      </details>
+
+      <details open>
+        <summary><span class="panel-title">Ground</span><span class="panel-subtitle" id="sub-ground">Terrain</span></summary>
+        <div class="body">
+          <div class="list" id="under">
+            <label><input type="radio" name="under" value="" checked><span>Terrain</span></label>
+            <label><input type="radio" name="under" value="hold"><span>What holds the river</span></label>
+            <label><input type="radio" name="under" value="ch.swisstopo.geologie-geocover"><span>Geology</span></label>
+            <label><input type="radio" name="under" value="ch.swisstopo.hiks-dufour"><span>Dufour map</span></label>
+            <label><input type="radio" name="under" value="ch.swisstopo.hiks-siegfried"><span>Siegfried map</span></label>
+            <label><input type="radio" name="under" value="ch.swisstopo.pixelkarte-grau"><span>Map today</span></label>
+            <label><input type="radio" name="under" value="ch.swisstopo.swissimage"><span>Aerial image</span></label>
+          </div>
+          <p class="text" id="ground-text"></p>
+        </div>
+      </details>
     </div>
+  </aside>
+
+  <footer class="time">
+    <button id="play" type="button">Play</button>
+    <div id="track"><div id="ticks" aria-hidden="true"></div>
+      <input id="year" type="range" min="0" max="1000" step="5" value="0" aria-label="Model year"></div>
     <output id="o-year" for="year"></output>
   </footer>
-
-  <dialog id="about">
-    <h2>About this model</h2>
-    <p>The river is a line of points that starts as today’s canal. Every model year each point moves sideways, depending on how the river bends there and just upstream (Howard and Knutson, 1984). Tight bends slow down. Where two loops touch, the river takes the short way and leaves an oxbow behind.</p>
-    <p>The valley sides and the lakes stop it, and lower ground attracts it. For the river, the terrain is smoothed so that dams, roads and the canal itself no longer count.</p>
-    <p>This is a thinking tool, not a forecast. There is no discharge, gravel, flooding, vegetation or groundwater in it, the river does not braid, and it runs straight through villages, the motorway and the railway. The years are model years and have not been calibrated against historical courses.</p>
-    <p>The tint on the plain shows height above or below the canal. Old channels appear in it as darker and lighter threads.</p>
-    <p>Terrain: swissALTIRegio, 10 m. Water and names: swissTLM3D, swissNAMES3D. Maps and aerial image: swisstopo. © swisstopo.</p>
-    <p>Inspired by <a href="https://rivers.roberthodgin.com/" target="_blank" rel="noopener">River Scars</a> by Robert Hodgin. The code here was written separately.</p>
-    <form method="dialog"><button>Close</button></form>
-  </dialog>
 
   <script type="module" src="app.js"></script>
 </body>

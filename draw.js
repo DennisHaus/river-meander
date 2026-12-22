@@ -3,9 +3,30 @@
 // Pass 1 draws every stored river state up to the shown year into a hidden
 // picture, oldest first, each in the number of its state. What remains in a
 // pixel is therefore the last time the river was there.
-// Pass 2 turns that into scars on the terrain. The water comes on top.
+// Pass 2 turns that into scars on the terrain, or shows the likelihood map, and
+// fills the lake to its level. The river comes on top.
 
-import { FRAME } from './terrain.js';
+import { FRAME, FLOOD_STEP } from './terrain.js';
+import { LAKE, UPPER } from './sim.js';
+
+// Is there standing water at p? 0..1. The delta keeps it out.
+const WATER_GLSL = `
+uniform vec4 frame;              // x0 y0 x1 y1
+uniform vec4 deltaFrame;
+uniform sampler2D flood, delta;
+uniform float rise, hasGround;
+float newLand(vec2 p) {
+  vec2 d = vec2((p.x - deltaFrame.x) / (deltaFrame.z - deltaFrame.x), (deltaFrame.w - p.y) / (deltaFrame.w - deltaFrame.y));
+  if (d.x < 0. || d.y < 0. || d.x > 1. || d.y > 1.) return 0.;
+  return smoothstep(.42, .58, texture(delta, d).r);
+}
+float reached(vec2 p) {          // lake level needed to get there, in m
+  vec2 g = vec2((p.x - frame.x) / (frame.z - frame.x), (frame.w - p.y) / (frame.w - frame.y));
+  if (hasGround < .5 || g.x < 0. || g.y < 0. || g.x > 1. || g.y > 1.) return 99.;
+  return texture(flood, g).r * 255. * ${FLOOD_STEP};
+}
+float standing(vec2 p) { return (1. - smoothstep(max(rise, 0.) + .02, max(rise, 0.) + .1, reached(p))) * (1. - newLand(p)); }
+`;
 
 const FULL_VS = `#version 300 es
 out vec2 uv;
@@ -16,22 +37,34 @@ layout(location=0) in vec2 pos;
 layout(location=1) in vec2 off;
 uniform vec2 centre, scale;
 uniform float grow;
-void main() { gl_Position = vec4((pos + off * grow - centre) * scale, 0, 1); }`;
+out vec2 wp;
+void main() { wp = pos + off * grow; gl_Position = vec4((pos + off * grow - centre) * scale, 0, 1); }`;
 
 const LINE_FS = `#version 300 es
 precision highp float;
+in vec2 wp;
 uniform vec4 color;
+uniform float drown;             // 1: hidden under the lake
+${WATER_GLSL}
 out vec4 o;
-void main() { o = color; }`;
+void main() { o = color; if (drown > .5) o.a *= 1. - max(standing(wp), rise > .6 ? (1. - step(rise + 2., reached(wp))) * (1. - newLand(wp)) : 0.); }`;
 
 const MAP_FS = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform vec2 centre, scale, px;
-uniform vec4 frame;              // x0 y0 x1 y1
-uniform sampler2D ground, visits, under;
-uniform float now, hasGround, underMode;
+${WATER_GLSL}
+uniform sampler2D ground, visits, under, chance;
+uniform float now, underMode, mode;    // mode 0: one course, 1: likelihood
 out vec4 o;
+
+vec3 share(float s) {
+  if (s < .2) return vec3(.16,.24,.31);
+  if (s < .4) return vec3(.28,.41,.47);
+  if (s < .6) return vec3(.49,.55,.49);
+  if (s < .8) return vec3(.73,.66,.47);
+  return vec3(.95,.87,.68);
+}
 
 float visit(vec2 d) { return floor(texture(visits, uv + d * px).r * 255. + .5); }
 
@@ -60,14 +93,23 @@ void main() {
   if (underMode > .5) {
     vec3 m = texture(under, g).rgb;
     if (underMode < 1.5) { float l = dot(m, vec3(.3,.59,.11)); c = mix(c * .55, vec3(.62,.66,.69), pow(clamp((.93 - l) * 1.25, 0., 1.), .9)); }
-    else c = mix(c, mix(vec3(dot(m, vec3(.33))), m, .55) * .62, .92);
+    else if (underMode < 2.5) c = mix(c, mix(vec3(dot(m, vec3(.33))), m, .55) * .62, .92);
+    else if (underMode < 3.5) c = m * (.75 + .25 * smoothstep(0., .3, length(c)));
+    else c = mix(c, m * .6, .85);
   }
+  float need = reached(p), wet = standing(p), land = newLand(p) * (1. - step(.03, need));
+  c = mix(c, vec3(.60, .52, .39), land * .9);                                   // the delta
+  c = mix(c, need < .03 ? vec3(.055, .095, .13) : c * .35 + vec3(.05, .12, .17), wet);   // lake, flooded ground
   c = mix(c, vec3(.055, .095, .13), lake);
+  lake = max(lake, wet);
 
   float v = visit(vec2(0));
   float cover = (step(.5, v) * 2. + step(.5, visit(vec2(1,0))) + step(.5, visit(vec2(-1,0))) + step(.5, visit(vec2(0,1))) + step(.5, visit(vec2(0,-1)))) / 6.;
   if (v < .5) v = max(max(visit(vec2(1,0)), visit(vec2(-1,0))), max(visit(vec2(0,1)), visit(vec2(0,-1))));
-  if (v > .5) {
+  if (mode > .5) {
+    float s = texture(chance, g).r;
+    c = mix(c, share(s), smoothstep(.04, .05, s) * .88 * (1. - lake));
+  } else if (v > .5) {
     float age = max(0., now - (v - 1.) * 5.);
     float ridge = .9 + .16 * smoothstep(.25, .75, abs(fract((v - 1.) / 5.) * 2. - 1.));   // one ridge every 25 years
     float a = mix(.95, .62, smoothstep(0., 700., age)) * (underMode > .5 ? .8 : 1.);
@@ -88,6 +130,7 @@ export class Drawing {
     this.visits = gl.createTexture();
     this.fbo = gl.createFramebuffer();
     this.ground = this._blank(); this.under = this._blank();
+    this.flood = this._blank(); this.delta = this._blank(); this.chance = this._blank();
     this.hasGround = false; this.underMode = 0;
     this.done = null;
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
@@ -126,8 +169,20 @@ export class Drawing {
     return t;
   }
 
+  _grey(tex, w, h, data) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    this._filter(gl.LINEAR);
+  }
+  setDelta(data) { this._grey(this.delta, LAKE.w, LAKE.h, data); }
+  setChance(w, h, data) { this._grey(this.chance, w, h, data); }
+
   setGround(t) {
     const gl = this.gl;
+    this._grey(this.flood, t.w, t.h, t.flood);
     gl.bindTexture(gl.TEXTURE_2D, this.ground);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, t.w, t.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, t.tex);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -135,13 +190,15 @@ export class Drawing {
     this.hasGround = true;
   }
 
-  // mode: 0 none, 1 a printed map (inverted for the dark ground), 2 a photograph
+  // mode: 0 none, 1 a printed map (inverted for the dark ground), 2 a photograph,
+  // 3 the resistance of the ground, 4 a coloured map
   setUnder(image, mode) {
     const gl = this.gl;
     this.underMode = mode;
     if (!image) return;
     gl.bindTexture(gl.TEXTURE_2D, this.under);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    if (image.px) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, image.w, image.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.px);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
     gl.generateMipmap(gl.TEXTURE_2D);
     this._filter(gl.LINEAR_MIPMAP_LINEAR);
   }
@@ -193,15 +250,25 @@ export class Drawing {
   }
 
   // view: { x, y, mpp } centre in metres, metres per canvas pixel
-  // scene: { river, index, context, canal, banks }
+  // scene: { river, index, context, canal, banks, likely }
   render(view, scene) {
     const gl = this.gl, w = this.canvas.width, h = this.canvas.height;
     const scale = [2 / (w * view.mpp), 2 / (h * view.mpp)], centre = [view.x, view.y];
     const { river, index } = scene;
     gl.viewport(0, 0, w, h);
+    const water = u => {
+      gl.uniform4f(u.frame, FRAME.x0, FRAME.y0, FRAME.x1, FRAME.y1);
+      gl.uniform4f(u.deltaFrame, LAKE.x0, LAKE.y1 - LAKE.h * LAKE.cell, LAKE.x0 + LAKE.w * LAKE.cell, LAKE.y1);
+      gl.uniform1f(u.rise, river.states[index].level);
+      gl.uniform1f(u.hasGround, this.hasGround ? 1 : 0);
+      [['flood', this.flood, 3], ['delta', this.delta, 4]].forEach(([n, t, i]) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u[n], i); });
+      gl.activeTexture(gl.TEXTURE0);
+    };
     const setLine = () => {
       gl.useProgram(this.line.p);
       gl.uniform2fv(this.line.u.centre, centre); gl.uniform2fv(this.line.u.scale, scale);
+      water(this.line.u);
+      gl.uniform1f(this.line.u.drown, 0);
     };
 
     // pass 1: when the river was last where
@@ -214,8 +281,10 @@ export class Drawing {
     else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
     for (let i = from; i <= index; i++) {
       const s = river.states[i];
-      s.band = s.band || this.strip(s.pts, s.width / 2);
-      this._strip(s.band, [(i + 1) / 255, 0, 0, 1]);
+      s.bandA = s.bandA || this.strip(s.a, s.width * UPPER / 2);
+      s.bandB = s.bandB || this.strip(s.b, s.width / 2);
+      this._strip(s.bandA, [(i + 1) / 255, 0, 0, 1]);
+      this._strip(s.bandB, [(i + 1) / 255, 0, 0, 1]);
     }
     this.done = { key, index, state: river.states[index] };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -225,11 +294,12 @@ export class Drawing {
     gl.useProgram(this.map.p);
     gl.uniform2fv(M.centre, centre); gl.uniform2fv(M.scale, scale);
     gl.uniform2f(M.px, 1 / w, 1 / h);
-    gl.uniform4f(M.frame, FRAME.x0, FRAME.y0, FRAME.x1, FRAME.y1);
+    water(M);
     gl.uniform1f(M.now, now);
-    gl.uniform1f(M.hasGround, this.hasGround ? 1 : 0);
+    gl.uniform1f(M.mode, scene.likely ? 1 : 0);
     gl.uniform1f(M.underMode, this.underMode);
     [this.ground, this.visits, this.under].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.chance); gl.uniform1i(M.chance, 5);
     gl.uniform1i(M.ground, 0); gl.uniform1i(M.visits, 1); gl.uniform1i(M.under, 2);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(this.empty);
@@ -241,15 +311,17 @@ export class Drawing {
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
     const css = scene.dpr * view.mpp;                     // metres per screen pixel
     for (const s of scene.context) this._strip(s, [.36, .47, .56, .75], Math.max(5, .55 * css));
-    for (const o of river.oxbows) {
+    gl.uniform1f(this.line.u.drown, 1);
+    if (!scene.likely) for (const o of river.oxbows) {
       const age = now - o.t;
       if (age < 0 || age > 320) continue;                 // oxbows silt up
       o.band = o.band || this.strip(o.pts, o.width / 2);
       this._strip(o.band, [.40, .58, .70, .9 * Math.pow(1 - age / 320, 1.3)], .8 - .5 * age / 320);
     }
-    if (index > 0) this._strip(scene.canal, [.93, .93, .93, .38], .6 * css);
+    if (index > 0 || scene.likely) for (const c of scene.canal) this._strip(c, [.93, .93, .93, .4], .6 * css);
     const s = river.states[index];
-    this._strip(s.band, [.86, .93, .97, 1], Math.max(1, 1.1 * css / (s.width / 2)));
+    if (scene.likely) return;
+    for (const [band, half] of [[s.bandA, s.width * UPPER / 2], [s.bandB, s.width / 2]]) this._strip(band, [.86, .93, .97, 1], Math.max(1, 1.1 * css / half));
     if (scene.banks) for (const b of scene.banks) this._strip(b, [1, 1, 1, .95], Math.max(4, .6 * css));
   }
 }

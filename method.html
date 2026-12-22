@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Linth Released: how it works</title>
+  <meta name="description" content="How the model calculates new river courses and the delta, what the parameters and the ground mean, and how far to trust the result.">
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="doc">
+  <a class="button" href="index.html">Back to the map</a>
+  <h1>How it<br>works</h1>
+  <p class="lead">The model moves the Linth year by year. It starts with today’s canals, takes their banks away and lets the river wander across the real terrain. It does not simulate water. It applies a few rules about how rivers shift, and the forms come out of these rules.</p>
+
+  <h2>How the new forms arise</h2>
+  <div class="figs">
+    <div><svg viewBox="0 0 400 190" role="img" aria-label="A bend moving outward and downstream">
+      <path d="M0 95C60 95 80 60 130 60S210 130 270 130 340 95 400 95" fill="none" stroke="#4b5a50" stroke-width="13"/>
+      <path d="M0 95C62 95 86 42 143 42S224 146 286 146 350 95 400 95" fill="none" stroke="#a08a5f" stroke-width="13"/>
+      <path d="M0 95C64 95 92 26 156 26S240 162 302 162 358 95 400 95" fill="none" stroke="#dbedf7" stroke-width="13"/>
+      <path d="M130 84l12-32m0 0l-9 6m9-6l3 10M272 108l14 34m0 0l-10-7m10 7l3-11" stroke="#fff" fill="none" stroke-width="1.5"/></svg>
+      <h3>Bends grow</h3><p>Water presses against the outside of a bend and erodes it. On the inside the river leaves ground behind. The push comes partly from the bend just upstream, so bends move outward and downstream at once.</p></div>
+    <div><svg viewBox="0 0 400 190" role="img" aria-label="A loop is cut off and becomes an oxbow">
+      <path d="M176 118C150 60 120 20 200 18S250 60 226 118" fill="none" stroke="#6694b3" stroke-width="13"/>
+      <path d="M0 130C70 130 120 160 178 134S260 116 300 132 360 140 400 130" fill="none" stroke="#dbedf7" stroke-width="13"/></svg>
+      <h3>Loops are cut off</h3><p>When two arms of a loop come closer than about one river width, the river takes the short way. The loop stays behind as an oxbow and silts up over 320 model years. The river becomes shorter and starts to bend again.</p></div>
+    <div><svg viewBox="0 0 400 190" role="img" aria-label="Section through the growing delta">
+      <path d="M0 60H130L400 172V190H0Z" fill="#4e4a3c"/><path d="M130 60H215L400 137V172Z" fill="#998563"/><path d="M215 60H400V137Z" fill="#16283a"/>
+      <path d="M0 60H215" stroke="#dbedf7" stroke-width="6"/><path d="M215 60H400" stroke="#6694b3"/><path d="M178 60L400 152" stroke="#c6b48b" fill="none"/></svg>
+      <h3>The delta advances</h3><p>Each year’s sediment is laid down as a cone at the river mouth: flat on top at lake level, sloping at 14&nbsp;% under water, as measured at the delta today. The volume decides how far it reaches. Then the river finds its way across the new land to open water.</p></div>
+    <div><svg viewBox="0 0 400 190" role="img" aria-label="The upper reach touches the lower one and bypasses the lake">
+      <path d="M290 40H400V150H312C300 120 280 80 290 40Z" fill="#16283a"/>
+      <path d="M150 104C200 112 240 122 312 128" fill="none" stroke="#6694b3" stroke-width="10" stroke-dasharray="2 5"/>
+      <path d="M292 62C230 60 210 90 150 84S60 40 0 30" fill="none" stroke="#dbedf7" stroke-width="13"/><path d="M120 190C112 160 160 140 150 92" fill="none" stroke="#dbedf7" stroke-width="10"/></svg>
+      <h3>The Linth can leave the lake</h3><p>If the reach from Mollis touches the Linthkanal, it joins it there and no longer flows through the Walensee. The delta stops growing. This is close to the situation before 1811, when the Linth ran past Niederurnen to the Ziegelbrücke.</p></div>
+  </div>
+  <p>In numbers, for each point of the river and each year:</p>
+  <div class="formula">push     = erosion × strength of bank × (upstream bend × 2.1 − local bend)
+         + small disturbance + pull of low ground
+
+movement = push × (1 − resistance of the ground)</div>
+  <p>A bend is measured as river width divided by its radius. The effect of a bend fades downstream over 1.5 river widths. Bends with a radius of less than about two widths slow down. The first rule follows Howard and Knutson (1984), the second Hickin and Nanson (1975). The river is a line with a point every half width, and it is stored every five years.</p>
+
+  <h2>The Walensee and its shoreline</h2>
+  <p>The Walensee has no weir, so its level follows the weather and the outlet. Annual means at the Murg gauge lie between 418.70 and 419.41&nbsp;m, on average 419.03&nbsp;m. Before the Linth correction the lake stood about 5.5&nbsp;m higher, because gravel at the Ziegelbrücke dammed up its outlet. Weesen and Walenstadt were under water again and again.</p>
+  <p>The shoreline in the model changes for three reasons:</p>
+  <ul>
+    <li><b>Lake level.</b> You set it. From the lake outward, the model looks for all ground the water can reach at that height. At 5.5&nbsp;m the lake grows from about 24 to 30&nbsp;km². To the west it is stopped at the Ziegelbrücke.</li>
+    <li><b>Backwater.</b> A longer river falls less steeply and runs deeper, which raises the lake. The model uses Manning’s formula for this. In the 60 courses it adds about 0.3&nbsp;m by year 500.</li>
+    <li><b>Delta.</b> The Linth brings about 130,000&nbsp;m³ of sediment a year, according to surveys of the lake bed in 1931 and 1979. Depths come from swissBATHY3D. After 500 years this makes 0.3 to 0.5&nbsp;km² of new land.</li>
+  </ul>
+  <p>Waves, landslides into the lake and the deltas of the Seez and the smaller streams are missing.</p>
+
+  <h2>What the ground does</h2>
+  <p>The model knows only one real property of the ground: its height above the river nearby. “What holds the river” in the Ground section shows the result as a map.</p>
+  <div class="wide"><table>
+    <tr><th>Ground</th><th>In the model</th><th>In reality</th></tr>
+    <tr><td>Plain, up to 6 m above the river</td><td>Gives way freely</td><td>River gravel, sand, silt and peat. Gravel erodes easily, clay and peat hold longer</td></tr>
+    <tr><td>Fans and terraces, 6 to 13 m</td><td>Resists more the higher it is</td><td>Coarse debris of side streams. The river must carry away more material for each metre it moves</td></tr>
+    <tr><td>Slopes and hills, above 13 m</td><td>Holds</td><td>Rock and moraine, for example the Benkner Büchel. They set the limits of the plain</td></tr>
+    <tr><td>Patches of strong and weak banks</td><td>Random, 0.5 to 1.5 times the erosion, about 260 m across</td><td>Old channels, tree roots, clay plugs. Their true position is not mapped here</td></tr>
+    <tr><td>New land in the delta</td><td>Gives way freely</td><td>Fresh gravel and sand without vegetation</td></tr>
+    <tr><td>Dams, roads, railway, villages</td><td>Ignored. The terrain is smoothed over about 200 m</td><td>They would be defended</td></tr>
+  </table></div>
+  <p>The geological map can be laid under the river for comparison. The model does not read it yet. Using it for the strength of the banks would be the most useful next step.</p>
+
+  <h2>The parameters</h2>
+  <div class="wide"><table>
+    <tr><th>Parameter</th><th>Start value</th><th>Where it comes from</th><th>What it changes</th></tr>
+    <tr><td>Channel width</td><td>60 m</td><td>Assumption. A common rule of thumb (Lacey, width = 4.8 × √discharge) gives 36 m for the mean flow of 55 m³/s and 91 m for the design flood of 360 m³/s</td><td>Size of the bends</td></tr>
+    <tr><td>Width above the lake</td><td>0.76 times that</td><td>Square root of the discharge: 32 m³/s at Mollis against 55 m³/s below the lake</td><td>Smaller, quicker bends near Mollis</td></tr>
+    <tr><td>Bank erosion</td><td>2 m a year</td><td>Assumption, not measured on the Linth</td><td>Pace. Read all years in relation to it</td></tr>
+    <tr><td>Pull of low ground</td><td>0.5</td><td>Chosen by eye</td><td>How closely the river follows old hollows</td></tr>
+    <tr><td>Sediment</td><td>130,000 m³ a year</td><td>Lake surveys of 1931 and 1979</td><td>Growth of the delta</td></tr>
+    <tr><td>Lake level</td><td>Mean today</td><td>Murg gauge, historical sources</td><td>Shoreline, and where the delta builds up</td></tr>
+  </table></div>
+
+  <h2 id="likelihood">How likely is the result?</h2>
+  <p>A single course says little. Two rivers that differ by a few metres of bank look alike for a century and then part ways. The course on the screen is one of countless possible ones, and the chance that exactly this one would occur is practically zero.</p>
+  <p>The likelihood view asks a better question: where do many possible rivers go? It calculates 60 courses. Each has different weak and strong banks. Width varies by up to 25&nbsp;% around your setting, erosion by a factor of up to 1.8 and sediment by a factor of up to 1.4, because these values are uncertain. The map shows the share of courses that have passed a place by the year shown.</p>
+  <p>With the start values, the 60 courses give the following picture. The first number is the median, the range covers 80&nbsp;% of the courses.</p>
+  <div class="wide"><table>
+    <tr><th>After</th><th>River length (25 km today)</th><th>Ground reworked</th><th>New land in the lake</th><th>Linth bypasses the lake</th></tr>
+    <tr><td>100 years</td><td>26 km (26–28)</td><td>1.2 km² (0.8–2.2)</td><td>0.09 km² (0.07–0.12)</td><td>0 of 60</td></tr>
+    <tr><td>300 years</td><td>37 km (29–58)</td><td>5 km² (3–12)</td><td>0.24 km² (0.20–0.32)</td><td>0 of 60</td></tr>
+    <tr><td>500 years</td><td>53 km (39–65)</td><td>11 km² (6–22)</td><td>0.37 km² (0.30–0.49)</td><td>6 of 60</td></tr>
+    <tr><td>1000 years</td><td>59 km (51–64)</td><td>24 km² (17–31)</td><td>0.56 km² (0.32–0.75)</td><td>39 of 60</td></tr>
+  </table></div>
+  <p>These shares hold inside the model. They are not probabilities for the real Linth, because all 60 courses share the same simplifications. How far each statement can be carried over is a judgement:</p>
+  <div class="wide"><table>
+    <tr><th>Statement</th><th>Trust</th><th>Why</th></tr>
+    <tr><td>A released Linth would not stay straight</td><td>High</td><td>It wound across the plain before the correction, and straight lowland rivers are rare</td></tr>
+    <tr><td>It stays between the valley sides and the Benkner Büchel</td><td>High</td><td>Follows from the terrain</td></tr>
+    <tr><td>The delta keeps growing</td><td>High</td><td>Measured today. The amount depends on future sediment</td></tr>
+    <tr><td>Belt of ground it would use, within centuries</td><td>Medium</td><td>Depends mainly on river width, which is assumed</td></tr>
+    <tr><td>The Linth leaves the lake again</td><td>Medium to low</td><td>It ran that way before 1811. The model finds the route by sideways movement alone, while a real river would more likely break out during a flood, possibly much sooner</td></tr>
+    <tr><td>Dates</td><td>Low</td><td>The pace is an assumption</td></tr>
+    <tr><td>Position of a single bend</td><td>None</td><td>Decided by chance</td></tr>
+  </table></div>
+
+  <h2>What is missing</h2>
+  <ul>
+    <li>Floods. Real rivers move in jumps, during a few days in a decade.</li>
+    <li>Gravel in the river bed. Above the lake the Linth carries much gravel and would probably split into several arms. This model has only one.</li>
+    <li>Gravel that raises the bed. This was the cause of the disaster before 1807, and it would make a breakout more likely.</li>
+    <li>Vegetation, groundwater, side streams, people. Nobody would let the river run through Ziegelbrücke.</li>
+    <li>A comparison with the past. The next test would be to start from a map of around 1800 and see whether the model produces the known forms.</li>
+  </ul>
+
+  <h2>Sources</h2>
+  <ul class="src">
+    <li>Howard, A. D. and Knutson, T. R. (1984): Sufficient conditions for river meandering. Water Resources Research 20 (11).</li>
+    <li>Hickin, E. J. and Nanson, G. C. (1975): The character of channel migration on the Beatton River. Geological Society of America Bulletin 86 (4).</li>
+    <li>Delta surveys of 1931 and 1979: <a href="https://e-periodica.ch/cntmng?pid=wel-004%3A1980%3A72%3A%3A620">Wasser, Energie, Luft 72 (1980)</a>, read in the abstract only.</li>
+    <li>Lake level: FOEN, <a href="https://www.hydrodaten.admin.ch/en/seen-und-fluesse/stations/2118">Walensee, Murg</a>. Discharge: FOEN, <a href="https://www.hydrodaten.admin.ch/de/seen-und-fluesse/stationen-und-daten/2372">Linth, Mollis</a>. Design flood: <a href="https://www.linthwerk.ch/images/PDF-05-Publikationen/Referat_Jud_Loat.pdf">Linthwerk</a>.</li>
+    <li>Fall of the lake by about 5.5 m: <a href="https://www.gl.ch/verwaltung/sicherheit-und-justiz/justiz/strassenverkehrsamt/schiffsverkehr/schiffbare-gewaesser/linthkanal.html/432">Canton of Glarus</a>. Course before 1811: <a href="https://hls-dhs-dss.ch/de/articles/008770/2008-01-24/">Historical Dictionary of Switzerland, Linth</a>. The old bed on this map is approximate and follows today’s Chli Linthli.</li>
+    <li>Terrain swissALTIRegio, lake bed swissBATHY3D, water swissTLM3D, names swissNAMES3D, historical maps, GeoCover and SWISSIMAGE: © swisstopo.</li>
+    <li>Inspired by <a href="https://rivers.roberthodgin.com/">River Scars</a> by Robert Hodgin. The code here was written separately.</li>
+  </ul>
+</main>
+</body>
+</html>
