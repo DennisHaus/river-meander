@@ -1,7 +1,7 @@
-// sim.js: the Linth as two migrating channels and the delta between them.
+// sim.js: a river of one or two reaches, side arms, and a lake with a delta.
 //
-// Upper reach: from Mollis to the Walensee (or straight to the Linthkanal).
-// Lower reach: from the Walensee to the Obersee.
+// Upper reach: into the lake (or past it, straight to the lower reach).
+// Lower reach: from the lake downstream. A site without a lake has only this.
 //
 // Each reach is a line of points in metres (Swiss grid LV95, minus an offset).
 // Every model year each point moves sideways. How far depends on the curvature
@@ -10,32 +10,33 @@
 // loop is cut off. Where the upper reach touches the lower one, it breaks
 // through and no longer flows through the lake.
 //
-// The upper reach carries sediment into the lake and builds a delta there.
+// The upper reach builds a delta into the lake. Mouth and outlet follow the
+// shoreline when the lake rises or falls.
 //
-// There is no flooding, and no gravel is laid down along the river. Years are
-// model years.
+// Side arms split off the lower reach, live for some decades, and either die
+// or take over the whole river.
+//
+// Years are model years.
 
-import { noise } from './field.js';
-import { ESCHER, OLD_BED, CANAL, DEPTH } from './data.js';
+import { noise, patchSize } from './field.js';
 
 export const STEP_YEARS = 5;      // one stored state every five years
 export const LAST_YEAR = 1000;
 
-export const DEFAULTS = {
-  width: 60,            // Linthkanal, m
+const DEFAULTS = {
+  width: 60,            // lower reach, m
   erosion: 2,           // sideways movement of a fast bend, m a year
   downhill: 0.5,        // pull towards lower ground
-  sediment: 130000,     // brought into the lake, m3 a year
+  arms: 0,              // side arms the lower reach tries to keep
+  sediment: 0,          // brought into the lake, m3 a year
   rise: 0,              // lake level above its present mean, m
-  route: 'lake',        // or 'old': the bed before 1811
+  natural: false,       // does the level swing by itself?
+  route: 'lake',        // or 'old': the bed before the correction
 };
+const WET = 0.15;       // m of water that count as lake
 
-// Width follows the square root of the discharge. Mean flows: 32 m3/s at
-// Mollis, about 55 m3/s below the lake.
-export const UPPER = Math.sqrt(32 / 55);
-const FORESET = 0.14;             // slope of the delta front, from swissBATHY3D
-// Mean water depth in a wide channel (Manning), used for the backwater.
-const DEPTH_AT = w => Math.pow((55 / w) * 0.035 / Math.sqrt(13 / 17000), 0.6);
+// Width follows the square root of the discharge.
+export const upperShare = site => site.upper ? Math.sqrt(site.upper.q / site.lower.q) : 0;
 
 export function resample(line, spacing) {
   const out = [line[0].slice()];
@@ -66,45 +67,126 @@ export function lengthOf(p) {           // p: flat Float32Array x0 y0 x1 y1 ...
 const flat = l => Float32Array.from(l.flat());
 const pairs = p => { const l = []; for (let i = 0; i < p.length; i += 2) l.push([p[i], p[i + 1]]); return l; };
 
-// ---- the lake in front of the delta, on a 40 m grid ----------------------
-
-export const LAKE = { x0: 26000, y1: 22400, cell: 40, w: 138, h: 60 };
-const lakeIndex = (x, y) => {
-  const i = Math.floor((x - LAKE.x0) / LAKE.cell), j = Math.floor((LAKE.y1 - y) / LAKE.cell);
-  return i < 0 || j < 0 || i >= LAKE.w || j >= LAKE.h ? -1 : j * LAKE.w + i;
-};
-// Height of the bed against the mean lake level; NaN is land.
-function lakeBed(field) {
-  const b = new Float32Array(LAKE.w * LAKE.h);
-  for (let j = 0; j < LAKE.h; j++) for (let i = 0; i < LAKE.w; i++) {
-    const x = LAKE.x0 + (i + .5) * LAKE.cell, y = LAKE.y1 - (j + .5) * LAKE.cell;
-    if (!field.isLake(x, y)) { b[j * LAKE.w + i] = NaN; continue; }
-    const u = Math.max(0, Math.min(DEPTH.w - 1.001, (x - DEPTH.x) / DEPTH.step)), v = Math.max(0, Math.min(DEPTH.h - 1.001, (DEPTH.y - y) / DEPTH.step));
-    const p = u | 0, q = v | 0, a = u - p, c = v - q, k = q * DEPTH.w + p, d = DEPTH.d;
-    b[j * LAKE.w + i] = -Math.max(3, (d[k] * (1 - a) + d[k + 1] * a) * (1 - c) + (d[k + DEPTH.w] * (1 - a) + d[k + DEPTH.w + 1] * a) * c);
-  }
-  return b;
-}
+const NONE = new Float32Array(0);
 
 export class River {
-  constructor(field, params, seed) {
-    this.p = Object.assign({}, DEFAULTS, params);
+  constructor(site, field, params, seed) {
+    this.site = site;
+    this.p = Object.assign({}, DEFAULTS, site.defaults, site.lake ? { sediment: site.lake.sediment } : null, params);
+    this.k = upperShare(site);
+    this.patch = patchSize(site);
     this.seed = seed | 0 || 1;
     this.held = true;                   // the banks
     this.setField(field);
   }
 
-  setField(field) { this.field = field; this.bed0 = lakeBed(field); this.reset(); }
+  setField(field) { this.field = field; this._lakeBed(); this.reset(); }
+
+  // The lake and all ground it could flood, on a grid. bed0: height against the
+  // mean lake level; for land, the level at which the water gets there. NaN:
+  // out of reach.
+  _lakeBed() {
+    const L = this.site.lake;
+    if (!L) { this.bed0 = NONE; this.wasLake = new Uint8Array(0); return; }
+    const G = L.grid, D = L.depth, b = this.bed0 = new Float32Array(G.w * G.h), was = this.wasLake = new Uint8Array(G.w * G.h);
+    for (let j = 0, c = 0; j < G.h; j++) for (let i = 0; i < G.w; i++, c++) {
+      const x = G.x0 + (i + .5) * G.cell, y = G.y1 - (j + .5) * G.cell;
+      if (!this.field.isLake(x, y)) { const f = this.field.floodAt(x, y); b[c] = f < L.max + 2 ? Math.max(.2, f) : NaN; continue; }
+      const u = Math.max(0, Math.min(D.w - 1.001, (x - D.x) / D.step)), v = Math.max(0, Math.min(D.h - 1.001, (D.y - y) / D.step));
+      const p = u | 0, q = v | 0, a = u - p, e = v - q, k = q * D.w + p, d = D.d;
+      was[c] = 1;
+      b[c] = -Math.max(1.5, (d[k] * (1 - a) + d[k + 1] * a) * (1 - e) + (d[k + D.w] * (1 - a) + d[k + D.w + 1] * a) * e);
+    }
+  }
+  _cell(x, y) {
+    const G = this.site.lake && this.site.lake.grid;
+    if (!G) return -1;
+    const i = Math.floor((x - G.x0) / G.cell), j = Math.floor((G.y1 - y) / G.cell);
+    return i < 0 || j < 0 || i >= G.w || j >= G.h ? -1 : j * G.w + i;
+  }
+  // 1 water, 0 land the river can cross, -1 neither.
+  _wet(x, y) { const c = this._cell(x, y); return c < 0 || this.bed[c] !== this.bed[c] ? -1 : this.bed[c] < this.level - WET ? 1 : 0; }
+  // Open water, not just a flooded channel.
+  _open(x, y) {
+    if (this._wet(x, y) !== 1) return false;
+    let n = 0;
+    const d = this.site.lake.grid.cell * 1.5;
+    for (const [u, v] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, d], [-d, d], [d, -d]]) if (this._wet(x + u, y + v) === 1) n++;
+    return n >= 5;
+  }
 
   reset() {
-    const w = this.p.width;
-    const b = flat(resample(CANAL, w * .5));
+    const w = this.p.width, S = this.site;
+    const b = flat(resample(S.lower.line, w * .5));
     this.length0 = lengthOf(b);
     this.bed = this.bed0.slice();
     this.oxbows = []; this.events = [];
-    this.states = [{ t: 0, held: this.held, width: w, b, route: 'lake', join: false, level: this.p.rise, bed: [], land: 0,
-      a: flat(resample(ESCHER, w * UPPER * .5)) }];
-    if (this.p.route === 'old') this.reroute('old');
+    const s = { t: 0, held: this.held, width: w, b, a: S.upper ? flat(resample(S.upper.line, w * this.k * .5)) : NONE, arms: [], route: 'lake', join: false, bed: [], land: 0, backwater: 0 };
+    this._levels(s);
+    this.states = [s];
+    if (S.lake) this.relevel(this.p.rise);
+    if (this.p.route === 'old' && S.old) this.reroute('old');
+  }
+
+  // Lake level of a state: the chosen mean, the backwater of the longer river
+  // and, if wanted, slow swings and the highest water of these five years.
+  _levels(s) {
+    const L = this.site.lake, p = this.p;
+    if (!L) { s.level = s.high = 0; return; }
+    s.mean = p.rise;
+    s.level = p.rise + s.backwater;
+    s.high = s.level;
+    if (p.natural) {
+      const N = L.natural, u = Math.min(.995, Math.max(.02, noise(s.t / STEP_YEARS, 5, this.seed + 91)));
+      s.level += N.swing * 2 * (noise(s.t / 22, 8.5, this.seed + 92) - .5);
+      s.high = s.level + N.mu + N.beta * (Math.log(STEP_YEARS) - Math.log(-Math.log(u)));
+    }
+  }
+
+  // Set the lake level in the newest year; mouth and outlet move at once.
+  relevel(rise, natural) {
+    this.p.rise = rise;
+    if (natural !== undefined) this.p.natural = natural;
+    const s = Object.assign({}, this.last);
+    this._levels(s);
+    this.level = s.level;
+    // Always from the lines as they were before any shoreline cut them, so that
+    // moving the lake to and fro leaves no traces.
+    s.raw = s.raw || { a: s.a, b: s.b, join: s.join };
+    let A = split(s.raw.a), B = split(s.raw.b);
+    s.join = s.raw.join;
+    [A, B] = this._shore(A, B, s.join);
+    if (this.states.length > 1 && A.x.length) [A, s.join] = this._breakthrough(A, B, s.width * this.k, s.width, s.join, s.t, true);
+    s.a = weave(A); s.b = weave(B); s.land = this._land();
+    this.states[this.states.length - 1] = s;
+  }
+
+  // Mouth and outlet follow the shoreline.
+  _shore(A, B, join) {
+    if (!this.site.lake) return [A, B];
+    if (!join && A.x.length) {
+      for (let i = 5; i < A.x.length - 2; i++) if (this._open(A.x[i], A.y[i]) && this._open(A.x[i + 1], A.y[i + 1]) && this._open(A.x[i + 2], A.y[i + 2])) {
+        A = { x: A.x.slice(0, i + 2), y: A.y.slice(0, i + 2) };
+        break;
+      }
+      const line = this._toWater(A.x.map((x, i) => [x, A.y[i]]));
+      A = { x: line.map(p => p[0]), y: line.map(p => p[1]) };
+    }
+    let last = 0;
+    for (let i = 0; i < B.x.length - 20 && i - last < 12; i++) if (this._open(B.x[i], B.y[i])) last = i;
+    if (last > 1) B = { x: B.x.slice(last), y: B.y.slice(last) };
+    else {
+      const line = this._toWater(B.x.map((x, i) => [x, B.y[i]]).reverse()).reverse();
+      B = { x: line.map(p => p[0]), y: line.map(p => p[1]) };
+    }
+    return [A, B];
+  }
+  _land() {
+    const G = this.site.lake && this.site.lake.grid;
+    if (!G) return 0;
+    let n = 0;
+    for (let i = 0; i < this.bed.length; i++) if (this.wasLake[i] && this.bed[i] >= this.level - WET) n++;
+    return n * G.cell * G.cell / 1e6;
   }
 
   get last() { return this.states[this.states.length - 1]; }
@@ -143,25 +225,26 @@ export class River {
     return h;
   }
 
-  // Lead the upper reach into the lake or into the old bed, from Näfels on.
-  // The newest state is replaced, so the change shows in the same year.
+  // Lead the upper reach into the lake or into its old bed. The newest state
+  // is replaced, so the change shows in the same year.
   reroute(route) {
-    const s = this.last, a = pairs(s.a), fork = OLD_BED[0], wa = s.width * UPPER;
+    const s = this.last, a = pairs(s.a), old = this.site.old.line, up = this.site.upper.line, fork = old[0], wa = s.width * this.k;
     let k = 0, best = Infinity;
     a.forEach((p, i) => { const d = Math.hypot(p[0] - fork[0], p[1] - fork[1]); if (d < best) { best = d; k = i; } });
     let line, join = false;
+    this.level = s.level;
     if (route === 'old') {
-      line = a.slice(0, Math.max(2, k - 2)).concat(OLD_BED.slice(1));
-      const e = this._nearest(s.b, line[line.length - 1]);
-      line.push(e); join = true;
+      line = a.slice(0, Math.max(2, k - 2)).concat(old.slice(1));
+      line.push(this._nearest(s.b, line[line.length - 1])); join = true;
     } else {
-      const f = ESCHER.findIndex(p => p[1] > fork[1] + 150);
-      line = a.slice(0, Math.max(2, k - 2)).concat(ESCHER.slice(f));
-      // Out over whatever delta there already is.
-      line = this._toWater(line, s.level);
+      let f = 0; best = Infinity;
+      up.forEach((p, i) => { const d = Math.hypot(p[0] - fork[0], p[1] - fork[1]); if (d < best) { best = d; f = i; } });
+      line = a.slice(0, Math.max(2, k - 2)).concat(up.slice(f + 1));
     }
     this.p.route = route;
-    this.states[this.states.length - 1] = Object.assign({}, s, { a: flat(resample(line, wa * .5)), route, join });
+    const raw = { a: flat(resample(line, wa * .5)), b: s.raw ? s.raw.b : s.b, join };
+    const [A, B] = this._shore(split(raw.a), split(raw.b), join);
+    this.states[this.states.length - 1] = Object.assign({}, s, { a: weave(A), b: weave(B), raw, route, join });
   }
 
   _nearest(b, p) {
@@ -173,40 +256,48 @@ export class River {
   advanceTo(t) { while (this.last.t < t) this._advance(); }
 
   _advance() {
-    const from = this.last, t = from.t + STEP_YEARS, w = this.p.width, wa = w * UPPER;
-    let A = split(from.a), B = split(from.b), join = from.join;
+    const from = this.last, t = from.t + STEP_YEARS, w = this.p.width, wa = w * this.k, two = from.a.length > 0;
+    let A = split(from.a), B = split(from.b), join = from.join, arms = from.arms;
     this.level = from.level;
     if (!this.held) {
       for (let k = 0; k < STEP_YEARS; k++) {
         const year = from.t + k;
         B = this._cutoffs(this._respace(this._migrate(B, w, year, 0, 500, 500), w), w, t);
-        A = this._cutoffs(this._respace(this._migrate(A, wa, year, 50, 400, join ? 250 : 120), wa), wa, t);
+        if (two) A = this._cutoffs(this._respace(this._migrate(A, wa, year, 50, 400, join ? 250 : 120), wa), wa, t);
       }
-      [A, join] = this._breakthrough(A, B, wa, w, join, t);
+      if (two) [A, join] = this._breakthrough(A, B, wa, w, join, t);
+      if (this.p.arms > 0 || arms.length) [B, arms] = this._arms(B, arms, w, t);
+    } else if (this.p.arms > 0 && arms.length) arms = [];
+    const s = { t, held: this.held, width: w, arms, route: from.route, join, bed: [] };
+    // A longer river falls less steeply, runs deeper and backs up the lake
+    // (Manning, wide channel).
+    const L = this.site.lower, depth = Math.pow((L.q / w) * 0.035 / Math.sqrt(L.slope), 0.6);
+    s.backwater = this.site.lake ? Math.max(0, depth * (Math.pow(lengthOf(weave(B)) / this.length0, 0.3) - 1)) : 0;
+    this._levels(s);
+    this.level = s.level;
+    if (this.site.lake) {
+      s.raw = { a: weave(A), b: weave(B), join };
+      [A, B] = this._shore(A, B, join);
+      if (!join && this.p.sediment > 0) {
+        s.bed = this._deposit(A, B, t);
+        [A, B] = this._shore(A, B, join);
+      }
     }
-    // A longer river falls less steeply, runs deeper and backs up the lake.
-    const b = weave(B), level = this.p.rise
-      + Math.max(0, DEPTH_AT(w) * (Math.pow(lengthOf(b) / this.length0, 0.3) - 1));
-    let bed = [];
-    if (!join && this.p.sediment > 0) {
-      bed = this._deposit(A, level, t);
-      const line = this._toWater(A.x.map((x, i) => [x, A.y[i]]), level);
-      A = { x: line.map(p => p[0]), y: line.map(p => p[1]) };
-    }
-    let land = 0;
-    for (let i = 0; i < this.bed.length; i++) if (this.bed[i] > level - .3) land++;
-    this.states.push({ t, held: this.held, width: w, a: weave(A), b, route: from.route, join, level, bed, land: land * LAKE.cell * LAKE.cell / 1e6 });
+    s.a = weave(A); s.b = weave(B); s.land = this._land();
+    this.states.push(s);
   }
 
   // New land is soft. Open water holds the line of the channel.
   _hold(x, y) {
-    const c = lakeIndex(x, y);
-    if (c >= 0 && this.bed[c] === this.bed[c]) return this.bed[c] > this.level - .5 ? 0 : 1;
+    const c = this._cell(x, y);
+    if (c >= 0 && this.wasLake[c]) return this.bed[c] >= this.level - WET ? 0 : 1;
+    if (c >= 0 && this.bed[c] < this.level - WET) return 1;
     return this.field.hold(x, y);
   }
 
   _migrate(R, W, year, salt, lockIn, lockOut) {
     const X = R.x, Y = R.y, n = X.length, E = this.p.erosion / 1.3, F = this.field;
+    lockIn = Math.min(lockIn, 8 * W); lockOut = Math.min(lockOut, 8 * W);
     const reach = 1.5 * W;              // how far downstream a bend is felt
     const nx = new Float64Array(n), ny = new Float64Array(n), c = new Float64Array(n);
     let total = 0;
@@ -231,7 +322,8 @@ export class River {
       // Outward (positive curvature turns left, so outward is to the right).
       let v = -E * 5.5 * (2.1 * up - cs);
       // Banks differ in strength from place to place ...
-      v *= 0.5 + noise(X[i] / 260, Y[i] / 260, this.seed);
+      v *= 0.5 + noise(X[i] / this.patch, Y[i] / this.patch, this.seed);
+      if (F.loose(X[i], Y[i])) v *= F.looseBy;
       // ... and small disturbances shift slowly over the decades.
       v += E * 0.45 * (noise(s / (2.6 * W), year / 45, this.seed + 7 + salt) - 0.5) * 2;
       const g = F.grad(X[i], Y[i]);
@@ -246,6 +338,11 @@ export class River {
     for (let i = 1; i < n - 1; i++) {
       X[i] += 0.25 * mx[i - 1] + 0.5 * mx[i] + 0.25 * mx[i + 1];
       Y[i] += 0.25 * my[i - 1] + 0.5 * my[i] + 0.25 * my[i + 1];
+    }
+    // Undo kinks, which form where the river is pressed against firm ground.
+    for (let i = 1; i < n - 1; i++) {
+      const ax = X[i] - X[i - 1], ay = Y[i] - Y[i - 1], bx = X[i + 1] - X[i], by = Y[i + 1] - Y[i];
+      if (Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) > 0.9) { X[i] = 0.5 * X[i] + 0.25 * (X[i - 1] + X[i + 1]); Y[i] = 0.5 * Y[i] + 0.25 * (Y[i - 1] + Y[i + 1]); }
     }
     return R;
   }
@@ -296,7 +393,7 @@ export class River {
   }
 
   // Does the upper reach touch the lower one? Then it ends there.
-  _breakthrough(A, B, wa, wb, join, t) {
+  _breakthrough(A, B, wa, wb, join, t, quiet) {
     const near = .5 * (wa + wb) * 1.1, n = A.x.length, grid = new Map();
     const key = (x, y) => Math.floor(x / near) * 100003 + Math.floor(y / near);
     B.x.forEach((x, i) => { const k = key(x, B.y[i]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
@@ -304,7 +401,7 @@ export class River {
       const cell = grid.get(key(A.x[i] + u * near, A.y[i] + v * near));
       if (!cell) continue;
       for (const j of cell) if (Math.hypot(A.x[i] - B.x[j], A.y[i] - B.y[j]) < near) {
-        if (n - i > 14) this.oxbows.push({ t, pts: weave({ x: A.x.slice(i), y: A.y.slice(i) }), width: wa, loop: false });
+        if (n - i > 14 && !quiet) this.oxbows.push({ t, pts: weave({ x: A.x.slice(i), y: A.y.slice(i) }), width: wa, loop: false });
         return [{ x: A.x.slice(0, i + 1).concat(B.x[j]), y: A.y.slice(0, i + 1).concat(B.y[j]) }, true];
       }
     }
@@ -318,52 +415,122 @@ export class River {
 
   // Five years of sediment: a cone around the mouth, flat on top at lake
   // level, with the slope that the delta front has today.
-  _deposit(A, level, t) {
+  _deposit(A, B, t) {
+    const L = this.site.lake, G = L.grid, bed = this.bed, level = this.level, want = this.p.sediment * STEP_YEARS;
     // The centre lies a little inland and swings to and fro, as the last few
     // hundred metres of the river spread and shift.
-    const n = A.x.length, back = Math.max(1, n - 1 - Math.round(280 / (this.p.width * UPPER * .5)));
+    const n = A.x.length, back = Math.max(1, n - 1 - Math.round(280 / (this.p.width * this.k * .5)));
     const ax = A.x[n - 1] - A.x[back], ay = A.y[n - 1] - A.y[back], al = Math.hypot(ax, ay) || 1;
     const swing = 900 * (noise(t / 70, 3.3, this.seed + 53) - .5);
-    const mx = A.x[back] - ay / al * swing, my = A.y[back] + ax / al * swing, bed = this.bed, want = this.p.sediment * STEP_YEARS;
-    const cells = [], dist = [], area = LAKE.cell * LAKE.cell;
-    for (let j = 0, c = 0; j < LAKE.h; j++) for (let i = 0; i < LAKE.w; i++, c++) {
-      if (bed[c] !== bed[c]) continue;
-      const x = LAKE.x0 + (i + .5) * LAKE.cell, y = LAKE.y1 - (j + .5) * LAKE.cell;
-      if (Math.hypot(x - CANAL[0][0], y - CANAL[0][1]) < 350) continue;     // the outlet stays open
-      const d = Math.hypot(x - mx, y - my);
-      if (d > 2600) continue;
+    const mx = A.x[back] - ay / al * swing, my = A.y[back] + ax / al * swing;
+    const cells = [], dist = [], area = G.cell * G.cell;
+    for (let j = 0, c = 0; j < G.h; j++) for (let i = 0; i < G.w; i++, c++) {
+      if (!(bed[c] < level)) continue;
+      const x = G.x0 + (i + .5) * G.cell, y = G.y1 - (j + .5) * G.cell, d = Math.hypot(x - mx, y - my);
+      if (d > 2600 || Math.hypot(x - B.x[0], y - B.y[0]) < 350) continue;     // the outlet stays open
       cells.push(c); dist.push(d * (.82 + .36 * noise(x / 320, y / 320, this.seed + 31 + Math.floor(t / 60))));
     }
-    const top = r => (k => level - Math.max(0, dist[k] - r) * FORESET);
-    const volume = r => { const h = top(r); let v = 0; for (let k = 0; k < cells.length; k++) { const d = h(k) - bed[cells[k]]; if (d > 0) v += d; } return v * area; };
+    // New land stands a little above the lake, so small swings leave it dry.
+    const top = (r, k) => level + .4 - Math.max(0, dist[k] - r) * L.foreset;
+    const volume = r => { let v = 0; for (let k = 0; k < cells.length; k++) { const d = top(r, k) - bed[cells[k]]; if (d > 0) v += d; } return v * area; };
     let lo = -900, hi = 1600;
     for (let i = 0; i < 12; i++) { const r = (lo + hi) / 2; if (volume(r) > want) hi = r; else lo = r; }
-    const h = top(lo), out = [];
-    for (let k = 0; k < cells.length; k++) { const z = h(k); if (z > bed[cells[k]] + .05) { bed[cells[k]] = z; out.push(cells[k], z); } }
+    const out = [];
+    for (let k = 0; k < cells.length; k++) { const z = top(lo, k); if (z > bed[cells[k]] + .05) { bed[cells[k]] = z; out.push(cells[k], z); } }
     return out;
   }
 
-  // Lead the channel across new land until it meets open water again.
-  _toWater(line, level) {
-    const wet = (x, y) => { const c = lakeIndex(x, y); return c < 0 ? -1 : this.bed[c] !== this.bed[c] ? -1 : this.bed[c] < level - .5 ? 1 : 0; };
+  // The shortest way over ground in the lake's reach to open water, if that is
+  // more than 600 m off: an even search outward over the grid.
+  _way(e) {
+    const G = this.site.lake.grid, start = this._cell(e[0], e[1]), limit = this.level - WET;
+    if (start < 0) return null;
+    const from = new Int32Array(G.w * G.h).fill(-1), queue = [start];
+    from[start] = start;
+    for (let n = 0; n < queue.length; n++) {
+      const c = queue[n], i = c % G.w, j = c / G.w | 0;
+      if (this.wasLake[c] && this.bed[c] < limit) {
+        const p = [];
+        for (let k = c; k !== start; k = from[k]) p.unshift([G.x0 + (k % G.w + .5) * G.cell, G.y1 - ((k / G.w | 0) + .5) * G.cell]);
+        if (p.length < 15) return null;
+        p.unshift(e);
+        for (let r = 0; r < 12; r++) for (let k = 1; k < p.length - 1; k++) p[k] = [.25 * p[k - 1][0] + .5 * p[k][0] + .25 * p[k + 1][0], .25 * p[k - 1][1] + .5 * p[k][1] + .25 * p[k + 1][1]];
+        return resample(p, 30).slice(1);
+      }
+      for (const [u, v] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const x = i + u, y = j + v, d = y * G.w + x;
+        if (x < 0 || y < 0 || x >= G.w || y >= G.h || from[d] >= 0 || this.bed[d] !== this.bed[d]) continue;
+        from[d] = c; queue.push(d);
+      }
+    }
+    return null;
+  }
+
+  // Lead a channel across land until it meets the lake.
+  _toWater(line) {
     const step = 30;
-    for (let k = 0; k < 60; k++) {
+    for (let k = 0; k < 160; k++) {
       const n = line.length, e = line[n - 1], q = line[Math.max(0, n - 5)];
-      if (wet(e[0], e[1]) === 1) break;
+      if (this._wet(e[0], e[1]) === 1) break;
+      if (k === 0) { const far = this._way(e); if (far) return line.concat(far); }
       const dir = Math.atan2(e[1] - q[1], e[0] - q[0]);
       let best = Infinity, go = null;
-      for (let a = -1.4; a <= 1.4; a += .2) {
+      for (let a = -2; a <= 2; a += .2) {
         const ux = Math.cos(dir + a), uy = Math.sin(dir + a);
-        for (let r = step; r <= 1200; r += step) {
-          const w = wet(e[0] + ux * r, e[1] + uy * r);
+        for (let r = step; r <= 4500; r += step) {
+          const w = this._wet(e[0] + ux * r, e[1] + uy * r);
           if (w === 1) { const cost = r * (1 + .35 * Math.abs(a)); if (cost < best) { best = cost; go = [ux, uy]; } break; }
-          if (w === -1 && r > 150) break;                // the far shore
+          if (w === -1 && r > 150) break;                // out of the lake's reach
         }
       }
       if (!go) break;
       line.push([e[0] + go[0] * step, e[1] + go[1] * step]);
     }
     return line;
+  }
+
+  // Side arms of the lower reach.
+  _arms(B, arms, W, t) {
+    const chance = k => noise(t / STEP_YEARS, k, this.seed + 400);
+    const near = (x, y) => { let b = Infinity, k = 0; for (let i = 0; i < B.x.length; i++) { const d = (B.x[i] - x) ** 2 + (B.y[i] - y) ** 2; if (d < b) { b = d; k = i; } } return k; };
+    const keep = [];
+    arms.forEach((m, q) => {
+      const p = m.pts, n = p.length / 2;
+      const i = near(p[0], p[1]), j = near(p[2 * n - 2], p[2 * n - 1]);
+      if (j - i < 6) { this.oxbows.push({ t, pts: p, width: m.width, loop: false }); return; }
+      if (t >= m.until) {
+        if (chance(200 + q) < .45) {                     // the arm takes the river
+          const old = { x: B.x.slice(i, j + 1), y: B.y.slice(i, j + 1) }, a = split(p);
+          this.oxbows.push({ t, pts: weave(old), width: W, loop: false });
+          B = this._respace({ x: B.x.slice(0, i).concat(a.x, B.x.slice(j + 1)), y: B.y.slice(0, i).concat(a.y, B.y.slice(j + 1)) }, W);
+        } else this.oxbows.push({ t, pts: p, width: m.width, loop: false });
+        return;
+      }
+      // The ends stay with the river as it moves.
+      const r = p.slice(), k = Math.min(8, n >> 1);
+      const d0 = [B.x[i] - p[0], B.y[i] - p[1]], d1 = [B.x[j] - p[2 * n - 2], B.y[j] - p[2 * n - 1]];
+      for (let u = 0; u < k; u++) for (const c of [0, 1]) { r[2 * u + c] += d0[c] * (1 - u / k); r[2 * (n - 1 - u) + c] += d1[c] * (1 - u / k); }
+      keep.push({ pts: r, width: m.width, until: m.until });
+    });
+    for (let q = 0; q < 5 && keep.length < Math.round(this.p.arms); q++) {
+      const n = B.x.length, span = 18 + Math.floor(chance(10 + q) * 34), i = 12 + Math.floor(chance(20 + q) * (n - span - 24)), j = i + span;
+      if (i < 12 || j > n - 12) continue;
+      if (keep.some(m => { const a = near(m.pts[0], m.pts[1]), b = near(m.pts[m.pts.length - 2], m.pts[m.pts.length - 1]); return a < j + 4 && b > i - 4; })) continue;
+      const cx = B.x[j] - B.x[i], cy = B.y[j] - B.y[i], cl = Math.hypot(cx, cy);
+      if (cl < 6 * W) continue;
+      const side = chance(30 + q) < .5 ? 1 : -1, high = W * (1.8 + 3.2 * chance(40 + q)), m = Math.max(12, Math.round(cl / (W * .5))), pts = [];
+      let ok = true;
+      for (let u = 0; u <= m && ok; u++) {
+        const f = u / m, along = i + f * span, l = Math.floor(along), g = along - l, l1 = Math.min(j, l + 1);
+        const off = side * high * Math.sin(Math.PI * f) * (.8 + .4 * noise(f * 4, q, this.seed + t));
+        // Half way between the chord and the river, then to one side.
+        const x = .5 * (B.x[i] + cx * f + B.x[l] * (1 - g) + B.x[l1] * g) - cy / cl * off, y = .5 * (B.y[i] + cy * f + B.y[l] * (1 - g) + B.y[l1] * g) + cx / cl * off;
+        if (this._hold(x, y) > .4) ok = false;
+        pts.push(x, y);
+      }
+      if (ok) keep.push({ pts: Float32Array.from(pts), width: W * .6, until: t + 20 + Math.round(chance(50 + q) * 50 / STEP_YEARS) * STEP_YEARS });
+    }
+    return [B, keep];
   }
 }
 
@@ -373,14 +540,17 @@ const weave = ({ x, y }) => { const p = new Float32Array(x.length * 2); for (let
 // ---- which ground has the river been over? -------------------------------
 
 export class Visits {
-  constructor(frame, cell) {
-    this.f = frame; this.cell = cell;
+  constructor(site, cell) {
+    const frame = site.frame;
+    this.f = frame; this.cell = cell; this.k = upperShare(site);
     this.w = Math.round((frame.x1 - frame.x0) / cell); this.h = Math.round((frame.y1 - frame.y0) / cell);
     this.first = new Uint8Array(this.w * this.h);     // number of the state that came first, 0 = never
   }
   mark(state, number) {
-    let n = this._line(state.a, state.width * UPPER, number);
-    return n + this._line(state.b, state.width, number);
+    let n = this._line(state.b, state.width, number);
+    if (state.a.length) n += this._line(state.a, state.width * this.k, number);
+    for (const m of state.arms) n += this._line(m.pts, m.width, number);
+    return n;
   }
   _line(p, width, number) {
     const { cell, first, w, f } = this, r = width / 2, st = cell * .6;
@@ -401,5 +571,5 @@ export class Visits {
 export const describe = (s, river) => ({
   length: (lengthOf(s.a) + lengthOf(s.b)) / 1000,
   cuts: river.oxbows.filter(o => o.loop && o.t <= s.t).length,
-  land: s.land, level: s.level, join: s.join,
+  land: s.land, level: s.level, join: s.join, arms: s.arms.length,
 });

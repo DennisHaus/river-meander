@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Linth Released: how it works</title>
+  <title>Released Rivers: how it works</title>
   <meta name="description" content="How the model calculates new river courses and the delta, what the parameters and the ground mean, and how far to trust the result.">
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -16,7 +16,17 @@
 <main class="doc">
   <a class="button" href="index.html">Back to the map</a>
   <h1>How it<br>works</h1>
-  <p class="lead">The model moves the Linth year by year. It starts with today’s canals, takes their banks away and lets the river wander across the real terrain. It does not simulate water. It applies a few rules about how rivers shift, and the forms come out of these rules.</p>
+  <p class="lead">The model moves a river year by year. It starts with today’s course, takes the banks away and lets the river wander across the real terrain. It does not simulate water. It applies a few rules about how rivers shift, and the forms come out of these rules.</p>
+
+  <h2>The places</h2>
+  <div class="wide"><table>
+    <tr><th>Map</th><th>What it shows</th><th>Good to know</th></tr>
+    <tr><td><a href="index.html?place=linth">Linth</a></td><td>From Mollis through the Walensee to the Obersee</td><td>Escherkanal 1811, Linthkanal 1816. The lake fell by about 5.5&nbsp;m</td></tr>
+    <tr><td><a href="index.html?place=kander">Kander</a></td><td>From the plain above the cut to the Thunersee, or down the old bed to the Aare</td><td>Led into the lake from 1711 to 1714. Choose “Old bed” to undo it</td></tr>
+    <tr><td><a href="index.html?place=aare">Aare</a></td><td>From Thun to Bern</td><td>Corrected between 1824 and 1892. Before, it had many side arms</td></tr>
+    <tr><td><a href="index.html?place=blatten">Blatten</a></td><td>The Lonza on the debris of 28 May 2025</td><td>Ground from a scan of 24 April 2026</td></tr>
+    <tr><td><a href="index.html?place=anywhere">Anywhere</a></td><td>A named river of your choice</td><td>The address of the page keeps your choice, so you can share it as a link</td></tr>
+  </table></div>
 
   <h2>How the new forms arise</h2>
   <div class="figs">
@@ -33,7 +43,7 @@
     <div><svg viewBox="0 0 400 190" role="img" aria-label="Section through the growing delta">
       <path d="M0 60H130L400 172V190H0Z" fill="#4e4a3c"/><path d="M130 60H215L400 137V172Z" fill="#998563"/><path d="M215 60H400V137Z" fill="#16283a"/>
       <path d="M0 60H215" stroke="#dbedf7" stroke-width="6"/><path d="M215 60H400" stroke="#6694b3"/><path d="M178 60L400 152" stroke="#c6b48b" fill="none"/></svg>
-      <h3>The delta advances</h3><p>Each year’s sediment is laid down as a cone at the river mouth: flat on top at lake level, sloping at 14&nbsp;% under water, as measured at the delta today. The volume decides how far it reaches. Then the river finds its way across the new land to open water.</p></div>
+      <h3>The delta advances</h3><p>Each year’s sediment is laid down as a cone at the river mouth: flat on top at lake level, sloping under water at 14&nbsp;% in the Walensee and 25&nbsp;% in the Thunersee. The volume decides how far it reaches. Then the river finds its way across the new land to open water.</p></div>
     <div><svg viewBox="0 0 400 190" role="img" aria-label="The upper reach touches the lower one and bypasses the lake">
       <path d="M290 40H400V150H312C300 120 280 80 290 40Z" fill="#16283a"/>
       <path d="M150 104C200 112 240 122 312 128" fill="none" stroke="#6694b3" stroke-width="10" stroke-dasharray="2 5"/>
@@ -47,15 +57,34 @@
 movement = push × (1 − resistance of the ground)</div>
   <p>A bend is measured as river width divided by its radius. The effect of a bend fades downstream over 1.5 river widths. Bends with a radius of less than about two widths slow down. The first rule follows Howard and Knutson (1984), the second Hickin and Nanson (1975). The river is a line with a point every half width, and it is stored every five years.</p>
 
-  <h2>The Walensee and its shoreline</h2>
+  <h2>Lakes and their shorelines</h2>
   <p>The Walensee has no weir, so its level follows the weather and the outlet. Annual means at the Murg gauge lie between 418.70 and 419.41&nbsp;m, on average 419.03&nbsp;m. Before the Linth correction the lake stood about 5.5&nbsp;m higher, because gravel at the Ziegelbrücke dammed up its outlet. Weesen and Walenstadt were under water again and again.</p>
-  <p>The shoreline in the model changes for three reasons:</p>
+  <p>The shoreline in the model changes for these reasons:</p>
   <ul>
-    <li><b>Lake level.</b> You set it. From the lake outward, the model looks for all ground the water can reach at that height. At 5.5&nbsp;m the lake grows from about 24 to 30&nbsp;km². To the west it is stopped at the Ziegelbrücke.</li>
+    <li><b>Lake level.</b> Drag the shoreline on the map or use the slider. The mouth and the outlet of the river move with it: a higher lake drowns the lower end of the river, a lower one lets the river run on across the dry lake bed. From the lake outward, the model looks for all ground the water can reach at that height. At 5.5&nbsp;m the lake grows from about 24 to 30&nbsp;km². To the west it is stopped at the Ziegelbrücke.</li>
     <li><b>Backwater.</b> A longer river falls less steeply and runs deeper, which raises the lake. The model uses Manning’s formula for this. In the 60 courses it adds about 0.3&nbsp;m by year 500.</li>
     <li><b>Delta.</b> The Linth brings about 130,000&nbsp;m³ of sediment a year, according to surveys of the lake bed in 1931 and 1979. Depths come from swissBATHY3D. After 500 years this makes 0.3 to 0.5&nbsp;km² of new land.</li>
+    <li><b>Natural swings.</b> With this option the level wanders around the height you set, by up to 0.35&nbsp;m in the Walensee and 0.15&nbsp;m in the Thunersee, and a lighter band shows the high water. High waters are drawn at random from a distribution fitted by eye to the known records.</li>
   </ul>
+  <p>The Thunersee is different. Weirs in Thun hold it at 557.80&nbsp;m in summer, and floods begin at 558.30&nbsp;m. The highest levels were 559.17&nbsp;m in 1999 and 559.25&nbsp;m in 2005. The Kander is given 60,000&nbsp;m³ of sediment a year, the average since 1714. Most of it came early, while the river cut into its new bed, so the delta here may grow too fast.</p>
   <p>Waves, landslides into the lake and the deltas of the Seez and the smaller streams are missing.</p>
+
+  <h2>Side arms</h2>
+  <p>Rivers with much gravel split. On the Aare the model keeps up to eight side arms: each leaves the river, returns further down, lives for some decades and then dries up or takes over as the main channel. Their number is a setting and does not result from the gravel.</p>
+
+  <h2 id="blatten">Blatten after the landslide</h2>
+  <p>The official terrain of swisstopo still shows the valley before 28 May 2025. Inside the debris this map therefore uses the scan of 24 April 2026 from the Spatial Library Blatten, reduced to a 5&nbsp;m grid and placed by comparing it with the swisstopo terrain. Outside, the 10&nbsp;m terrain is filled in smoothly. In a test area the heights were within about 0.4&nbsp;m of the original scan.</p>
+  <ul>
+    <li><b>The Lonza at the start</b> follows the lowest way across the scanned debris. This was calculated, not surveyed.</li>
+    <li><b>The debris</b> gives way twice as easily as old ground, and its height counts only 30&nbsp;% as an obstacle. Both numbers are assumptions.</li>
+    <li><b>The river</b> starts 18&nbsp;m wide with 0.5&nbsp;m of bank erosion a year. Before the landslide its bed was about 10&nbsp;m wide. The mean discharge is about 5&nbsp;m³/s.</li>
+  </ul>
+  <p>After 100 years the 60 courses have reworked 0.19&nbsp;km² (0.15–0.28), after 300 years 0.51&nbsp;km² (0.40–0.76).</p>
+  <p><b>Do not use this map to judge danger.</b> In the Lötschental the important changes come suddenly: debris flows, further rockfall, a dammed lake that breaks out, and the Lonza cutting down into the debris. None of this is in the model, and neither are the works on the river and the rebuilding of the village.</p>
+
+  <h2 id="anywhere">Anywhere in Switzerland</h2>
+  <p>Search for a place and pick a river. The map takes the course of the river, the lakes, the terrain and the names from swisstopo. The start width is the surveyed width of the river bed where the FOEN has it. Otherwise it is estimated from the mean discharge (8 × √discharge) or, for large rivers, from the catchment area with 30&nbsp;litres a second per km². The erosion starts at one thirtieth of the width a year, between 0.2 and 2&nbsp;m.</p>
+  <p>These maps are simpler than the prepared ones. Lakes stay as they are, there is no delta, and a river that runs through a lake is treated like any other. Steep mountain streams hardly wander in reality, so the result says little there.</p>
 
   <h2>What the ground does</h2>
   <p>The model knows only one real property of the ground: its height above the river nearby. “What holds the river” in the Ground section shows the result as a map.</p>
@@ -64,13 +93,14 @@ movement = push × (1 − resistance of the ground)</div>
     <tr><td>Plain, up to 6 m above the river</td><td>Gives way freely</td><td>River gravel, sand, silt and peat. Gravel erodes easily, clay and peat hold longer</td></tr>
     <tr><td>Fans and terraces, 6 to 13 m</td><td>Resists more the higher it is</td><td>Coarse debris of side streams. The river must carry away more material for each metre it moves</td></tr>
     <tr><td>Slopes and hills, above 13 m</td><td>Holds</td><td>Rock and moraine, for example the Benkner Büchel. They set the limits of the plain</td></tr>
-    <tr><td>Patches of strong and weak banks</td><td>Random, 0.5 to 1.5 times the erosion, about 260 m across</td><td>Old channels, tree roots, clay plugs. Their true position is not mapped here</td></tr>
+    <tr><td>Patches of strong and weak banks</td><td>Random, 0.5 to 1.5 times the erosion, about four river widths across (260 m at most)</td><td>Old channels, tree roots, clay plugs. Their true position is not mapped here</td></tr>
     <tr><td>New land in the delta</td><td>Gives way freely</td><td>Fresh gravel and sand without vegetation</td></tr>
-    <tr><td>Dams, roads, railway, villages</td><td>Ignored. The terrain is smoothed over about 200 m</td><td>They would be defended</td></tr>
+    <tr><td>Dams, roads, railway, villages</td><td>Ignored. The terrain is smoothed over about 20 grid cells: 200 m, or 100 m on the finer maps</td><td>They would be defended</td></tr>
   </table></div>
   <p>The geological map can be laid under the river for comparison. The model does not read it yet. Using it for the strength of the banks would be the most useful next step.</p>
 
   <h2>The parameters</h2>
+  <p>The table is for the Linth. Aare and Kander start 80&nbsp;m wide with 2&nbsp;m of erosion a year. These are assumptions too.</p>
   <div class="wide"><table>
     <tr><th>Parameter</th><th>Start value</th><th>Where it comes from</th><th>What it changes</th></tr>
     <tr><td>Channel width</td><td>60 m</td><td>Assumption. A common rule of thumb (Lacey, width = 4.8 × √discharge) gives 36 m for the mean flow of 55 m³/s and 91 m for the design flood of 360 m³/s</td><td>Size of the bends</td></tr>
@@ -84,15 +114,23 @@ movement = push × (1 − resistance of the ground)</div>
   <h2 id="likelihood">How likely is the result?</h2>
   <p>A single course says little. Two rivers that differ by a few metres of bank look alike for a century and then part ways. The course on the screen is one of countless possible ones, and the chance that exactly this one would occur is practically zero.</p>
   <p>The likelihood view asks a better question: where do many possible rivers go? It calculates 60 courses. Each has different weak and strong banks. Width varies by up to 25&nbsp;% around your setting, erosion by a factor of up to 1.8 and sediment by a factor of up to 1.4, because these values are uncertain. The map shows the share of courses that have passed a place by the year shown.</p>
-  <p>With the start values, the 60 courses give the following picture. The first number is the median, the range covers 80&nbsp;% of the courses.</p>
+  <p>For the Linth with the start values, the 60 courses give the following picture. The first number is the median, the range covers 80&nbsp;% of the courses.</p>
   <div class="wide"><table>
     <tr><th>After</th><th>River length (25 km today)</th><th>Ground reworked</th><th>New land in the lake</th><th>Linth bypasses the lake</th></tr>
     <tr><td>100 years</td><td>26 km (26–28)</td><td>1.2 km² (0.8–2.2)</td><td>0.09 km² (0.07–0.12)</td><td>0 of 60</td></tr>
-    <tr><td>300 years</td><td>37 km (29–58)</td><td>5 km² (3–12)</td><td>0.24 km² (0.20–0.32)</td><td>0 of 60</td></tr>
-    <tr><td>500 years</td><td>53 km (39–65)</td><td>11 km² (6–22)</td><td>0.37 km² (0.30–0.49)</td><td>6 of 60</td></tr>
-    <tr><td>1000 years</td><td>59 km (51–64)</td><td>24 km² (17–31)</td><td>0.56 km² (0.32–0.75)</td><td>39 of 60</td></tr>
+    <tr><td>300 years</td><td>36 km (29–58)</td><td>5 km² (3–12)</td><td>0.24 km² (0.20–0.34)</td><td>0 of 60</td></tr>
+    <tr><td>500 years</td><td>54 km (38–64)</td><td>11 km² (6–22)</td><td>0.39 km² (0.31–0.48)</td><td>6 of 60</td></tr>
+    <tr><td>1000 years</td><td>57 km (51–66)</td><td>25 km² (17–32)</td><td>0.58 km² (0.38–0.84)</td><td>36 of 60</td></tr>
   </table></div>
-  <p>These shares hold inside the model. They are not probabilities for the real Linth, because all 60 courses share the same simplifications. How far each statement can be carried over is a judgement:</p>
+  <p>With the lake 5.5&nbsp;m higher, none of the 60 courses bypasses it, even after 1000 years. The other places:</p>
+  <div class="wide"><table>
+    <tr><th>River</th><th>Length today</th><th>Length after 300 years</th><th>Ground reworked after 300 years</th><th>After 1000 years</th></tr>
+    <tr><td>Kander, into the lake</td><td>16 km</td><td>18 km (17–20)</td><td>1.6 km² (1.1–3.0)</td><td>6.9 km² (4.2–10.5)</td></tr>
+    <tr><td>Kander, old bed</td><td>24 km</td><td>28 km (25–34)</td><td>2.5 km² (1.5–5.4)</td><td>10.8 km² (7.3–14.5)</td></tr>
+    <tr><td>Aare, Thun to Bern</td><td>28 km</td><td>32 km (30–35)</td><td>7.3 km² (6.0–9.0)</td><td>16.9 km² (14.2–21.9)</td></tr>
+    <tr><td>Lonza, Blatten</td><td>7.3 km</td><td>9.6 km (8.3–11.1)</td><td>0.51 km² (0.40–0.76)</td><td>1.0 km² (0.9–1.1)</td></tr>
+  </table></div>
+  <p>These shares hold inside the model. They are not probabilities for the real rivers, because all 60 courses share the same simplifications. How far each statement can be carried over is a judgement:</p>
   <div class="wide"><table>
     <tr><th>Statement</th><th>Trust</th><th>Why</th></tr>
     <tr><td>A released Linth would not stay straight</td><td>High</td><td>It wound across the plain before the correction, and straight lowland rivers are rare</td></tr>
@@ -107,7 +145,7 @@ movement = push × (1 − resistance of the ground)</div>
   <h2>What is missing</h2>
   <ul>
     <li>Floods. Real rivers move in jumps, during a few days in a decade.</li>
-    <li>Gravel in the river bed. Above the lake the Linth carries much gravel and would probably split into several arms. This model has only one.</li>
+    <li>Gravel in the river bed. Above the lake the Linth carries much gravel and would probably split into several arms. The side arms in this model do not depend on gravel.</li>
     <li>Gravel that raises the bed. This was the cause of the disaster before 1807, and it would make a breakout more likely.</li>
     <li>Vegetation, groundwater, side streams, people. Nobody would let the river run through Ziegelbrücke.</li>
     <li>A comparison with the past. The next test would be to start from a map of around 1800 and see whether the model produces the known forms.</li>
@@ -120,6 +158,10 @@ movement = push × (1 − resistance of the ground)</div>
     <li>Delta surveys of 1931 and 1979: <a href="https://e-periodica.ch/cntmng?pid=wel-004%3A1980%3A72%3A%3A620">Wasser, Energie, Luft 72 (1980)</a>, read in the abstract only.</li>
     <li>Lake level: FOEN, <a href="https://www.hydrodaten.admin.ch/en/seen-und-fluesse/stations/2118">Walensee, Murg</a>. Discharge: FOEN, <a href="https://www.hydrodaten.admin.ch/de/seen-und-fluesse/stationen-und-daten/2372">Linth, Mollis</a>. Design flood: <a href="https://www.linthwerk.ch/images/PDF-05-Publikationen/Referat_Jud_Loat.pdf">Linthwerk</a>.</li>
     <li>Fall of the lake by about 5.5 m: <a href="https://www.gl.ch/verwaltung/sicherheit-und-justiz/justiz/strassenverkehrsamt/schiffsverkehr/schiffbare-gewaesser/linthkanal.html/432">Canton of Glarus</a>. Course before 1811: <a href="https://hls-dhs-dss.ch/de/articles/008770/2008-01-24/">Historical Dictionary of Switzerland, Linth</a>. The old bed on this map is approximate and follows today’s Chli Linthli.</li>
+    <li>Thunersee levels and weirs: FOEN, sheet on the regulation of the Thunersee. Kander cut: <a href="https://hls-dhs-dss.ch/de/articles/008749/">Historical Dictionary of Switzerland, Kander</a>. The old bed across the Allmend is approximate. Kander sediment: study of the sediment budget of the Kander, read in excerpts.</li>
+    <li>Aare correction: Canton of Bern, <a href="https://www.aare.bvd.be.ch/">Aare Thun–Bern</a>, and Federal Inventory of Landscapes, object 1314.</li>
+    <li>Blatten: scan of 24 April 2026, <a href="https://dennishaus.github.io/spatial-library-blatten/">Spatial Library Blatten</a>.</li>
+    <li>Anywhere: mean discharge, catchment areas and bed widths (ecomorphology), © FOEN.</li>
     <li>Terrain swissALTIRegio, lake bed swissBATHY3D, water swissTLM3D, names swissNAMES3D, historical maps, GeoCover and SWISSIMAGE: © swisstopo.</li>
     <li>Inspired by <a href="https://rivers.roberthodgin.com/">River Scars</a> by Robert Hodgin. The code here was written separately.</li>
   </ul>

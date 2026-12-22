@@ -6,8 +6,8 @@
 // Pass 2 turns that into scars on the terrain, or shows the likelihood map, and
 // fills the lake to its level. The river comes on top.
 
-import { FRAME, FLOOD_STEP } from './terrain.js';
-import { LAKE, UPPER } from './sim.js';
+import { FLOOD_STEP } from './terrain.js';
+import { upperShare } from './sim.js';
 
 // Is there standing water at p? 0..1. The delta keeps it out.
 const WATER_GLSL = `
@@ -25,6 +25,7 @@ float reached(vec2 p) {          // lake level needed to get there, in m
   if (hasGround < .5 || g.x < 0. || g.y < 0. || g.x > 1. || g.y > 1.) return 99.;
   return texture(flood, g).r * 255. * ${FLOOD_STEP};
 }
+uniform float high;
 float standing(vec2 p) { return (1. - smoothstep(max(rise, 0.) + .02, max(rise, 0.) + .1, reached(p))) * (1. - newLand(p)); }
 `;
 
@@ -47,7 +48,7 @@ uniform vec4 color;
 uniform float drown;             // 1: hidden under the lake
 ${WATER_GLSL}
 out vec4 o;
-void main() { o = color; if (drown > .5) o.a *= 1. - max(standing(wp), rise > .6 ? (1. - step(rise + 2., reached(wp))) * (1. - newLand(wp)) : 0.); }`;
+void main() { o = color; if (drown > .5) o.a *= 1. - standing(wp); }`;
 
 const MAP_FS = `#version 300 es
 precision highp float;
@@ -97,9 +98,14 @@ void main() {
     else if (underMode < 3.5) c = m * (.75 + .25 * smoothstep(0., .3, length(c)));
     else c = mix(c, m * .6, .85);
   }
-  float need = reached(p), wet = standing(p), land = newLand(p) * (1. - step(.03, need));
+  float need = reached(p), wet = standing(p), land = newLand(p) * (1. - step(max(rise, 0.) + .05, need));
   c = mix(c, vec3(.60, .52, .39), land * .9);                                   // the delta
   c = mix(c, need < .03 ? vec3(.055, .095, .13) : c * .35 + vec3(.05, .12, .17), wet);   // lake, flooded ground
+  if (high > rise + .1 && need > .03) {                                         // high water of these years
+    float edge = 1. - smoothstep(high - .02, high + .06, need);
+    float hatch = .5 + .5 * step(.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 9.));
+    c = mix(c, vec3(.22, .36, .46), edge * (1. - wet) * (1. - newLand(p)) * .55 * hatch);
+  }
   c = mix(c, vec3(.055, .095, .13), lake);
   lake = max(lake, wet);
 
@@ -119,7 +125,9 @@ void main() {
 }`;
 
 export class Drawing {
-  constructor(canvas) {
+  constructor(canvas, site) {
+    this.site = site; this.k = upperShare(site); this.thin = Math.min(5, site.defaults.width / 12);
+    this.lakeGrid = site.lake ? site.lake.grid : { x0: 0, y1: 1, cell: 1, w: 1, h: 1 };
     const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
     if (!gl) throw new Error('webgl2');
     this.canvas = canvas;
@@ -177,7 +185,7 @@ export class Drawing {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     this._filter(gl.LINEAR);
   }
-  setDelta(data) { this._grey(this.delta, LAKE.w, LAKE.h, data); }
+  setDelta(data) { this._grey(this.delta, this.lakeGrid.w, this.lakeGrid.h, data); }
   setChance(w, h, data) { this._grey(this.chance, w, h, data); }
 
   setGround(t) {
@@ -206,6 +214,7 @@ export class Drawing {
   // A band along flat points x0 y0 x1 y1 ... `half` is its half width; `shift`
   // moves it sideways.
   strip(pts, half, shift) {
+    if (pts.length < 4) return null;
     const gl = this.gl, n = pts.length / 2, d = new Float32Array(n * 8);
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
@@ -230,6 +239,7 @@ export class Drawing {
   }
 
   _strip(s, color, grow) {
+    if (!s) return;
     const gl = this.gl;
     gl.uniform4fv(this.line.u.color, color);
     gl.uniform1f(this.line.u.grow, grow === undefined ? 1 : grow);
@@ -256,10 +266,12 @@ export class Drawing {
     const scale = [2 / (w * view.mpp), 2 / (h * view.mpp)], centre = [view.x, view.y];
     const { river, index } = scene;
     gl.viewport(0, 0, w, h);
+    const FRAME = this.site.frame, LAKE = this.lakeGrid;
     const water = u => {
       gl.uniform4f(u.frame, FRAME.x0, FRAME.y0, FRAME.x1, FRAME.y1);
       gl.uniform4f(u.deltaFrame, LAKE.x0, LAKE.y1 - LAKE.h * LAKE.cell, LAKE.x0 + LAKE.w * LAKE.cell, LAKE.y1);
       gl.uniform1f(u.rise, river.states[index].level);
+      if (u.high) gl.uniform1f(u.high, river.states[index].high);
       gl.uniform1f(u.hasGround, this.hasGround ? 1 : 0);
       [['flood', this.flood, 3], ['delta', this.delta, 4]].forEach(([n, t, i]) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u[n], i); });
       gl.activeTexture(gl.TEXTURE0);
@@ -281,10 +293,11 @@ export class Drawing {
     else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
     for (let i = from; i <= index; i++) {
       const s = river.states[i];
-      s.bandA = s.bandA || this.strip(s.a, s.width * UPPER / 2);
+      s.bandA = s.bandA || this.strip(s.a, s.width * this.k / 2);
       s.bandB = s.bandB || this.strip(s.b, s.width / 2);
       this._strip(s.bandA, [(i + 1) / 255, 0, 0, 1]);
       this._strip(s.bandB, [(i + 1) / 255, 0, 0, 1]);
+      for (const m of s.arms) { m.band = m.band || this.strip(m.pts, m.width / 2); this._strip(m.band, [(i + 1) / 255, 0, 0, 1]); }
     }
     this.done = { key, index, state: river.states[index] };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -310,7 +323,7 @@ export class Drawing {
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
     const css = scene.dpr * view.mpp;                     // metres per screen pixel
-    for (const s of scene.context) this._strip(s, [.36, .47, .56, .75], Math.max(5, .55 * css));
+    for (const s of scene.context) this._strip(s, [.36, .47, .56, .75], Math.max(this.thin, .55 * css));
     gl.uniform1f(this.line.u.drown, 1);
     if (!scene.likely) for (const o of river.oxbows) {
       const age = now - o.t;
@@ -320,8 +333,10 @@ export class Drawing {
     }
     if (index > 0 || scene.likely) for (const c of scene.canal) this._strip(c, [.93, .93, .93, .4], .6 * css);
     const s = river.states[index];
+    gl.uniform1f(this.line.u.drown, 0);
     if (scene.likely) return;
-    for (const [band, half] of [[s.bandA, s.width * UPPER / 2], [s.bandB, s.width / 2]]) this._strip(band, [.86, .93, .97, 1], Math.max(1, 1.1 * css / half));
-    if (scene.banks) for (const b of scene.banks) this._strip(b, [1, 1, 1, .95], Math.max(4, .6 * css));
+    for (const m of s.arms) this._strip(m.band, [.62, .79, .89, 1], Math.max(1, .8 * css / (m.width / 2)));
+    for (const [band, half] of [[s.bandA, s.width * this.k / 2], [s.bandB, s.width / 2]]) this._strip(band, [.86, .93, .97, 1], Math.max(1, 1.1 * css / half));
+    if (scene.banks) for (const b of scene.banks) this._strip(b, [1, 1, 1, .95], Math.max(.8 * this.thin, .6 * css));
   }
 }

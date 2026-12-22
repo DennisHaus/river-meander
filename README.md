@@ -1,6 +1,6 @@
-# Linth Released
+# Released Rivers
 
-What would the Linth do between Mollis, the Walensee and the Obersee if its banks were released? A river and delta model on swisstopo terrain, in the browser. `method.html` explains the model, the parameters, the ground and how far to trust the result.
+What would a river do if its banks were released? A river and delta model on swisstopo terrain, in the browser. Five maps: Linth, Kander, Aare, Blatten after the landslide of 2025, and any river in Switzerland. `method.html` explains the model, the parameters, the ground and how far to trust the result.
 
 ## Files
 
@@ -8,21 +8,31 @@ What would the Linth do between Mollis, the Walensee and the Obersee if its bank
 | --- | --- |
 | `index.html`, `style.css`, `app.js` | The page, its look and its controls |
 | `method.html` | How it works, with sources |
-| `sim.js` | The model: two river reaches, cut-offs, breakthrough, delta, backwater. No browser code |
+| `sim.js` | The model: two river reaches, side arms, cut-offs, breakthrough, lake level, delta, backwater. No browser code |
 | `field.js` | The ground as the river feels it |
 | `worker.js` | Calculates 60 courses in the background for the likelihood map |
-| `terrain.js` | Loads the ground from swisstopo; flood map of the Walensee |
+| `terrain.js` | Loads the ground from swisstopo; flood map of the lake |
 | `draw.js` | The map, in WebGL 2 |
-| `data.js` | Canals, old bed, lake depths, other water, place names |
+| `sites/linth.js`, `kander.js`, `aare.js`, `blatten.js` | One file per map: river, lake, start values, names |
+| `sites/blatten-2026.bin` | Ground of the debris on 24 April 2026: 512 × 384 cells of 5 m, decimetres, 16 bit |
+| `sites/anywhere.js`, `chooser.js` | Builds a map from a place and a river name, and the window to choose them |
 
 There is no build step. Any static web server works, for example `python3 -m http.server`. Opening `index.html` directly from the disk does not work, because browsers block modules there.
+
+## Links
+
+`?place=linth`, `kander`, `aare` or `blatten` opens a map. `?place=anywhere&e=2693000&n=1272000&extent=wide&river=Thur` opens any river: `e` and `n` are LV95 coordinates of the centre, `extent` is `wide` (13 × 10 km, 10 m grid) or `close` (6 × 5 km, 5 m grid), `river` is the name in swissTLM3D.
+
+## Adding a prepared map
+
+Copy `sites/aare.js`, change it, add the id to `SITES` in `app.js` and a link to `#places` in `index.html`. The frame must be a multiple of four cells in both directions.
 
 ## Settings in the code
 
 | Where | Name | Meaning |
 | --- | --- | --- |
 | `sim.js` | `DEFAULTS` | Start values of the parameters |
-| `sim.js` | `FORESET` | Slope of the delta front |
+| `sites/*.js` | `defaults`, `foreset`, `patch` | Start values, slope of the delta front, newer ground |
 | `field.js` | `FREE`, `FIRM` | Height above the river where ground begins to resist, and where it holds |
 | `app.js` | `COURSES` | Number of courses in the likelihood map |
 | `worker.js` | `spread(...)` | How far width, erosion and sediment vary between courses |
@@ -31,6 +41,6 @@ The table of likelihoods in `method.html` was calculated with the start values. 
 
 ## Sources
 
-Terrain: swissALTIRegio (10 m), streamed from data.geo.admin.ch. Lake bed: swissBATHY3D. Water: swissTLM3D. Names: swissNAMES3D. Historical maps, GeoCover, national map, SWISSIMAGE: wms.geo.admin.ch. © swisstopo. Lake level and discharge: FOEN.
+Terrain: swissALTIRegio (10 m), streamed from data.geo.admin.ch. Lake bed: swissBATHY3D. Water: swissTLM3D. Names: swissNAMES3D. Historical maps, GeoCover, national map, SWISSIMAGE: wms.geo.admin.ch. © swisstopo. Lake level, discharge, catchments and bed widths: FOEN. Debris at Blatten: scan of 24 April 2026, Spatial Library Blatten.
 
 Inspired by [River Scars](https://rivers.roberthodgin.com/) by Robert Hodgin. No code was taken from it. The look follows the Spatial Library Brinzauls.
