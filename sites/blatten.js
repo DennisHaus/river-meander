@@ -17,6 +17,7 @@ export default {
   upper: null, old: null, lake: null, rings: [],
   lower: { line: LONZA, q: 5, slope: 0.04 },
   before: BEFORE,
+  past: { year: 2025, lower: BEFORE, note: 'The past starts from the Lonza before the landslide, on the ground as it was then.' },
   base: [LONZA],
   // Heights in decimetres, 16 bit, 2 m grid, from the scan of 24 April 2026 in
   // the Spatial Library Blatten. The ground inside it counts as loose.

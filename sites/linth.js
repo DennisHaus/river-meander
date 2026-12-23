@@ -14,6 +14,13 @@ const ESCHER = parse('23207 15265,23204 15536,23186 15884,23205 15985,23276 1615
 // approximate: it follows today's Chli Linthli and the lowest ground.
 const OLD_BED = parse('23960 17950,23853 18010,23720 18420,23547 18861,23521 19040,23381 19509,23296 19750,23202 19965,23110 20140,22985 20300,22960 20700,23010 21050,23110 21350,23200 21600');
 
+// The lower course before 1816, below Giessen: the "Spett Linth" and the "Alte
+// Linth" of the Dufour map (swisstopo, state of 1860), past Buttikon and Tuggen
+// to Grynau. Above Giessen no old bed is mapped, so the line follows the canal.
+const ALTE_LINTH = parse('17810 27060,17350 26930,16950 27060,16630 26930,16530 26580,16450 26310,16100 26270,15640 26350,15180 26580,14850 26770,14690 27040,14610 27300,14380 27670,14190 28030,14080 28420,13950 28690,13884 28977,14061 29096,14345 29135,14545 29230,14946 29553,15213 29735,15395 29734,15540 29874,15667 30128,15921 30390');
+const near = (l, p) => l.reduce((b, q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); return d < b[1] ? [i, d] : b; }, [0, Infinity])[0];
+const OLD_LINTH = CANAL.slice(0, near(CANAL, ALTE_LINTH[0])).concat(ALTE_LINTH, CANAL.slice(near(CANAL, ALTE_LINTH[ALTE_LINTH.length - 1]) + 1));
+
 // Depth of the western Walensee in metres below the mean level, every 100 m.
 // Source: swisstopo, swissBATHY3D. First value: east 26050, north 22350.
 const DEPTH = { x: 26050, y: 22350, step: 100, w: 55, h: 24, d: [
@@ -84,9 +91,10 @@ export default {
   upper: { line: ESCHER, q: 32 },                       // Escherkanal; mean flow in m3/s
   lower: { line: CANAL, q: 55, slope: 13 / 17000 },     // Linthkanal
   old: { line: OLD_BED, year: 1811, label: 'Bed before 1811', note: 'The Linth takes the bed it had before 1811, past Niederurnen. The Walensee stood about 5.5 m higher then: drag the shoreline or use “Before 1811”.' },
+  past: { year: 1811, old: OLD_BED, lower: OLD_LINTH, rise: 5.5, note: 'Before 1811 the Linth flowed past the Walensee, whose level stood about 5.5 m higher. Its old bed below Giessen is traced from the Dufour map of 1860, the piece above is approximate.' },
   base: [ESCHER, CANAL],
   lowerLake: OBERSEE, water: WATER,
-  joinText: 'broke through to the Linthkanal', past: 'past the lake',
+  joinText: 'broke through to the Linthkanal',
   lake: {
     name: 'Walensee', point: [28500, 21500], surface: 419.8, mean: 419.0, max: 6,
     // The rising lake may spread as far west as the Ziegelbrücke, where the

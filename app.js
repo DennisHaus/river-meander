@@ -2,6 +2,8 @@
 
 import { River, Visits, describe, upperShare, STEP_YEARS, LAST_YEAR } from './sim.js';
 import { choose, loadTerrain, prepare, flatField, wmsUrl, FLOOD_STEP } from './terrain.js';
+import { Past, pastOf, NOW } from './past.js';
+import { detailSite, PARTS } from './detail.js';
 import { Drawing } from './draw.js';
 import { Near } from './ground.js';
 import { coarser } from './rock.js';
@@ -11,6 +13,13 @@ import * as cut from './section.js';
 const YEARS_PER_SECOND = 40, COURSES = 60;
 const SITES = ['linth', 'kander', 'aare', 'blatten'];
 const query = new URLSearchParams(location.search), asked = query.get('place');
+const menu = document.getElementById('examples'), list = document.getElementById('examples-list');
+const openMenu = on => { list.hidden = !on; menu.setAttribute('aria-expanded', on); if (on) list.querySelector('a').focus(); };
+menu.onclick = e => { e.stopPropagation(); openMenu(list.hidden); };
+document.addEventListener('click', () => { if (!list.hidden) { list.hidden = true; menu.setAttribute('aria-expanded', false); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !list.hidden) { openMenu(false); menu.focus(); } });
+document.getElementById('about').onclick = () => document.getElementById('about-box').showModal();
+document.querySelector('#about-box [data-close]').onclick = () => document.getElementById('about-box').close();
 if (asked === 'anywhere' && !query.get('river')) { await (await import('./chooser.js')).choosePlace(); await new Promise(() => {}); }
 let site;
 if (asked === 'own') site = await (await import('./own.js')).askForModel();
@@ -20,6 +29,13 @@ else if (asked === 'anywhere') {
     site = await (await import('./sites/anywhere.js')).build(+query.get('e'), +query.get('n'), query.get('extent'), query.get('river'));
   } catch (e) { console.error(e); await (await import('./chooser.js')).choosePlace('This river could not be loaded. Choose a place again.'); await new Promise(() => {}); }
 } else site = (await import(`./sites/${SITES.includes(asked) ? asked : 'linth'}.js`)).default;
+// A part of the map on a finer grid, if the address asks for one.
+const whole = site, NATIVE = site.cell || 10;
+let lost = '';
+if (PARTS[query.get('cell')] && +query.get('cell') < NATIVE && site.id !== 'own') {
+  const part = detailSite(site, +query.get('cell'), +query.get('e2'), +query.get('n2'), pastOf(site));
+  if (part) site = part; else lost = 'No river runs through that part, so the whole map is shown.';
+}
 const FRAME = site.frame, lake = site.lake, K = upperShare(site), NAME = site.river, CELL = site.cell || 10;
 choose(site);
 const $ = id => document.getElementById(id);
@@ -39,10 +55,12 @@ try { drawing = new Drawing(map, site); } catch (e) {
 document.title = `${NAME} Released`;
 $('title').innerHTML = site.title.split('<br>').map(t => t.replace(/[<>&]/g, '')).join('<br>');
 if (site.title.length > 24) $('title').style.fontSize = '27px';
-$('subtitle').textContent = `${site.subtitle} | ${site.id === 'own' ? '' : 'model on swisstopo terrain | '}beta version`;
+const subtitle = () => { $('subtitle').textContent = `${past ? `Where the ${NAME} may have run before our time` : site.subtitle} | ${site.id === 'own' ? '' : 'model on swisstopo terrain | '}beta version`; };
 if (site.local) for (const e of document.querySelectorAll('#under input[value^="ch."]')) e.parentElement.remove();
-if (site.id === 'own') $('upload').remove();
+if (site.id === 'own') { $('upload').remove(); $('grid').remove(); }
+if (site.local) $('year-map').remove();
 for (const a of document.querySelectorAll('#places a')) if (a.dataset.place === site.id) a.setAttribute('aria-current', 'page');
+if (SITES.includes(site.id)) $('examples').setAttribute('aria-current', 'page');
 for (const e of document.querySelectorAll(lake ? '.only-river' : '.only-lake')) e.remove();
 $('views').innerHTML = site.views.map(([n], i) => `<button type="button" data-fit="${i}">${n}</button>`).join('');
 for (const [k, [a, b, c]] of Object.entries(site.ranges || {})) { $(k).min = a; $(k).max = b; $(k).step = c; }
@@ -56,7 +74,8 @@ if (lake) {
   $('route-title').textContent = `${NAME} below the fork`; $('route-old').textContent = site.old.label;
 }
 
-const river = new River(site, flatField(), {}, 4);
+let river = new River(site, flatField(), {}, 4), past = false;
+subtitle();
 const visits = new Visits(site, Math.max(4, 2 * CELL));
 const flat = l => Float32Array.from(l.flat());
 const context = site.water.map(l => drawing.strip(flat(l), 1));
@@ -108,7 +127,7 @@ const level = () => river.states[year / STEP_YEARS].level;
 const floodAt = (px, py) => { const t = terrain && terrain.at(...toWorld(px, py)); return t && t.flood < 255 ? t.flood * FLOOD_STEP : null; };
 // Where each handle's line meets the edge of the water.
 function gripsAt() {
-  if (!lake || !terrain || many) return [];
+  if (!lake || !terrain || many || past) return [];
   return lake.handles.map(([a, b]) => {
     const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 10);
     let last = a;
@@ -120,7 +139,7 @@ function gripsAt() {
   });
 }
 function onShore(px, py) {
-  if (!lake || !terrain || many) return false;
+  if (!lake || !terrain || many || past) return false;
   if (gripsAt().some(g => Math.hypot(g[0] - px, g[1] - py) < 18)) return true;
   let wet = 0, dry = 0;
   for (let k = 0; k < 8; k++) {
@@ -175,8 +194,8 @@ map.addEventListener('pointermove', e => {
 for (const t of ['pointerup', 'pointercancel']) map.addEventListener(t, e => { if (grabbed) { grabbed = null; keepDrawn(); map.classList.remove('drag'); return; } if (tool && pressed && t === 'pointerup' && Math.hypot(local(e)[0] - pressed[0], local(e)[1] - pressed[1]) < 5) addPoint(toWorld(...local(e))); if (shore === e.pointerId) { shore = null; map.classList.remove('shore'); dirty = true; } fingers.delete(e.pointerId); if (!fingers.size) map.classList.remove('drag'); });
 map.addEventListener('pointerleave', () => { pointer = null; dirty = true; });
 map.addEventListener('wheel', e => { e.preventDefault(); zoomAt(...local(e), Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * (e.ctrlKey ? .012 : .004))); }, { passive: false });
-map.addEventListener('dblclick', e => { if (tool || performance.now() - finished < 500) { if (tool === 'border') finish(); } else zoomAt(...local(e), .5); });
-window.addEventListener('keydown', e => { if (tool && e.key === 'Escape') { setTool(null); } else if (tool === 'border' && e.key === 'Enter' && draft.length > 1) { finish(); e.preventDefault(); } });
+map.addEventListener('dblclick', e => { if (tool || performance.now() - finished < 500) { if (tool && tool !== 'section') finish(); } else zoomAt(...local(e), .5); });
+window.addEventListener('keydown', e => { if (tool && e.key === 'Escape') { setTool(null); } else if (tool && tool !== 'section' && e.key === 'Enter' && draft.length > 1) { finish(); e.preventDefault(); } });
 map.addEventListener('keydown', e => {
   const s = 60 * view.mpp, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, s], ArrowDown: [0, -s] }[e.key];
   if (m) { view.x += m[0]; view.y += m[1]; keepInside(); shown = null; dirty = true; e.preventDefault(); }
@@ -189,7 +208,7 @@ for (const b of document.querySelectorAll('[data-fit]')) b.onclick = () => fit(+
 // ---- sections, borders, own terrain --------------------------------------
 
 let tool = null, draft = [], pressed = null, grabbed = null, finished = 0, shownSection = -1;
-const drawn = { sections: [], borders: [], corridor: 0 }, KEY = 'released-rivers:' + (asked === 'anywhere' ? location.search : site.id);
+const drawn = { sections: [], borders: [], corridor: 0 }, KEY = 'released-rivers:' + (asked === 'anywhere' ? ['anywhere', query.get('e'), query.get('n'), query.get('river')].join(':') : site.id);
 if (site.id !== 'own') try { Object.assign(drawn, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { /* no storage here */ }
 if (drawn.sections.length) shownSection = 0;
 $('corridor').max = Math.round(site.defaults.width * 30 / 10) * 10; $('corridor').step = site.defaults.width > 30 ? 10 : 5; $('corridor').value = drawn.corridor;
@@ -201,6 +220,7 @@ function setTool(t) {
   map.classList.toggle('pen', !!t);
   for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', b.dataset.tool === t);
   if (t === 'section') say('Click the two ends of the section.');
+  else if (t === 'old') say('Click along the old river on the map, in either direction. Double-click or press Enter to finish, Esc to cancel.');
   else if (t === 'border') say('Click along the border. Double-click or press Enter to finish, Esc to cancel.');
   else news();
   dirty = true;
@@ -216,16 +236,23 @@ function addPoint(p) {
 function finish() {
   const t = tool, pts = draft;
   if (pts.length > 1) {
-    if (t === 'section') { drawn.sections.push(pts); shownSection = drawn.sections.length - 1; } else { drawn.borders.push(pts); }
+    if (t === 'section') { drawn.sections.push(pts); shownSection = drawn.sections.length - 1; } else if (t === 'old') drawn.old = { pts, year: NOW - year }; else drawn.borders.push(pts);
   }
   finished = performance.now();
   setTool(null); keepDrawn(); listDrawn();
   if (t === 'border' && pts.length > 1) wallsChanged();
+  if (t === 'old' && pts.length > 1) pastChanged();
 }
 const letterOf = i => String.fromCharCode(65 + i % 26);
 function listDrawn() {
   $('drawn').replaceChildren(...drawn.sections.map((q, i) => item(`Section ${letterOf(i)}`, () => { shownSection = i; dirty = true; }, () => { drawn.sections.splice(i, 1); shownSection = Math.min(shownSection, drawn.sections.length - 1); })),
     ...drawn.borders.map((q, i) => item(`Border ${i + 1}`, null, () => { drawn.borders.splice(i, 1); wallsChanged(); })));
+  if (drawn.old) {
+    const row = item('Old course of', null, () => { drawn.old = null; pastChanged(); }), y = document.createElement('input');
+    y.type = 'number'; y.min = 1000; y.max = NOW; y.value = drawn.old.year; y.setAttribute('aria-label', 'Year of the old course');
+    y.onchange = () => { drawn.old.year = Math.max(1000, Math.min(NOW, Math.round(+y.value) || NOW)); y.value = drawn.old.year; keepDrawn(); pastChanged(); };
+    row.children[0].after(y); $('drawn').append(row);
+  }
 }
 function item(name, open, remove) {
   const row = document.createElement('div'), a = document.createElement(open ? 'button' : 'span'), b = document.createElement('button');
@@ -284,6 +311,13 @@ function overlay(g) {
   const stroke = (l, c, w, dash) => { path(l); g.setLineDash([]); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = w + 3; g.stroke(); g.setLineDash(dash || []); g.strokeStyle = c; g.lineWidth = w; g.stroke(); g.setLineDash([]); };
   for (const l of corridorEdges()) { path(l); g.strokeStyle = 'rgba(200,190,255,.6)'; g.lineWidth = 1; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]); }
   for (const l of drawn.borders) stroke(l, '#c8beff', 3);
+  if (past && drawn.old) stroke(drawn.old.pts, '#dec9a1', 1.5, [2, 4]);
+  if (chosen !== CELL && chosen !== NATIVE) {                    // the part that would be loaded
+    const [w, h] = PARTS[chosen], [cx, cy] = middle(), a = toScreen(cx - w / 2, cy + h / 2), b = toScreen(cx + w / 2, cy - h / 2);
+    g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    g.lineWidth = 1; g.strokeStyle = '#fff'; g.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    g.textAlign = 'left'; halo(g, `${chosen} m grid`, a[0] + 6, a[1] + 13, '#fff');
+  }
   drawn.sections.forEach(([a, b], i) => {
     const on = i === shownSection, p = toScreen(...a), q = toScreen(...b);
     stroke([a, b], on ? '#fff' : '#a5a5a5', on ? 1.5 : 1, [10, 3, 2, 3]);
@@ -329,8 +363,8 @@ function showSection() {
   const g = cv.getContext('2d'), p = cut.plan(s, W, H), m = cut.areas(s);
   g.setTransform(d, 0, 0, d, 0, 0); cut.draw(g, p, W, H);
   if (hover !== null) { const i = Math.round(hover * (s.n - 1)), x = p.x0 + hover * p.w; g.strokeStyle = 'rgba(200,190,255,.8)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 10); g.lineTo(x, H - 22); g.stroke(); g.textAlign = hover > .7 ? 'right' : 'left'; const v = s.now[i] - s.was[i]; halo(g, `${s.now[i].toFixed(1)} m, ${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(1)} m`, x + (hover > .7 ? -8 : 8), 20, '#fff'); }
-  setHtml($('section-title'), `Section ${letterOf(shownSection)} <small>year ${year}</small>`);
-  setHtml($('section-text'), `<i style="background:#c46246"></i>eroded ${m.cut.toFixed(0)} m² <i style="background:#dec9a1"></i>laid down ${m.fill.toFixed(0)} m² <span>height ×${p.over.toFixed(1)}</span>`);
+  setHtml($('section-title'), `Section ${letterOf(shownSection)} <small>${yearName()}</small>`);
+  setHtml($('section-text'), past ? `The ground is today’s, only the river moves. <span>height ×${p.over.toFixed(1)}</span>` : `<i style="background:#c46246"></i>eroded ${m.cut.toFixed(0)} m² <i style="background:#dec9a1"></i>laid down ${m.fill.toFixed(0)} m² <span>height ×${p.over.toFixed(1)}</span>`);
 }
 $('section-map').onpointermove = e => { const r = e.currentTarget.getBoundingClientRect(); hover = Math.max(0, Math.min(1, (e.clientX - r.left - 58) / (r.width - 74))); dirty = true; };
 $('section-map').onpointerleave = () => { hover = null; dirty = true; };
@@ -370,7 +404,7 @@ function lay(t = design) {
   say('Your terrain is in place. Release the banks to see what the river does with it.');
 }
 const shifted = t => { const c = { ...t, p: t.p && t.p.slice(), box: t.box.slice() }; shift(c, -site.origin[0], -site.origin[1]); return c; };
-function rebuild(z, before) { play(false); year = 0; use({ ...prepare(z, before, raw.cover, raw.geology), got: raw.got }); recount(); news(); }
+function rebuild(z, before) { play(false); year = 0; laidOver = z === raw.z ? null : [z, before]; use({ ...prepare(z, before, raw.cover, raw.geology), got: raw.got }); recount(); news(); }
 
 // ---- the ground as it is in the year shown -------------------------------
 
@@ -399,11 +433,74 @@ function use(t) {
   edges = null; dirty = true;
 }
 
+// ---- into the past -------------------------------------------------------
+
+let future = null, laidOver = null;        // settings to come back to; a design in place
+const yearName = () => past ? String(NOW - year) : 'year ' + year;
+function setTime(back) {
+  if (back === past || !terrain) return;
+  play(false); stopRuns(); runs = []; chanceOf = '';
+  for (const s of [...river.states, ...river.oxbows]) { for (const k of ['band', 'bandA', 'bandB']) drawing.free(s[k]); for (const m of s.arms || []) drawing.free(m.band); }
+  const p = river.p, keep = { width: p.width, erosion: p.erosion, downhill: p.downhill, bedload: p.bedload };
+  past = back; year = 0; drawing.done = null; deltaOf = banksOf = null;
+  document.body.classList.toggle('past', past);
+  pick('time', past ? 'past' : 'future');
+  subtitle();
+  // Before the landslide the ground was another one.
+  const slide = site.before && raw.before, base = slide && past ? { ...site, lower: { ...site.lower, line: site.before }, base: [site.before], before: null } : site;
+  choose(base);
+  if (past) {
+    future = { rise: p.rise, natural: p.natural, sediment: p.sediment, route: p.route, arms: p.arms };
+    river = new Past(base, terrain.field, { ...keep, arms: 0, wind: +$('wind').value, past: pastOf(base, drawn.old) }, river.seed);
+  } else river = new River(site, terrain.field, { ...keep, ...future }, river.seed);
+  if (laidOver) use({ ...prepare(...laidOver, raw.cover, raw.geology), got: raw.got });
+  else if (slide) use({ ...(past ? prepare(raw.before, null, raw.cover, raw.geology) : prepare(raw.z, raw.before, raw.cover, raw.geology)), got: raw.got });
+  else use(terrain);
+  if (past && $('year-map')) { pick('under', 'year'); ground('year'); } else if (wanted === 'year') { pick('under', ''); ground(''); } else if (wanted === 'hold') ground('hold');
+  const q = new URLSearchParams(location.search);
+  if (past) q.set('time', 'past'); else q.delete('time');
+  try { history.replaceState(null, '', '?' + q); } catch (e) { /* the address stays as it is */ }
+  show(0); news(); if (many) startRuns();
+}
+function pastChanged() {
+  if (!past) return;
+  play(false);
+  change(() => { river.p.past = pastOf(river.site, drawn.old); visits.first.fill(0); river.reset(); river.advanceTo(year); });
+  recount(); news();
+}
+
+// ---- the grid of the terrain ---------------------------------------------
+
+let chosen = CELL;
+const middle = () => [Math.max(whole.frame.x0, Math.min(whole.frame.x1, view.x)), Math.max(whole.frame.y0, Math.min(whole.frame.y1, view.y))];
+if ($('grid')) {
+  $('cells').innerHTML = [...new Set([NATIVE, 2, .5])].filter(c => c <= NATIVE).map(c => `<label><input type="radio" name="cell" value="${c}"${c === CELL ? ' checked' : ''}><span>${c} m</span></label>`).join('');
+  const tellGrid = () => {
+    $('cell-text').textContent = chosen === CELL ? (CELL === NATIVE ? 'This is the whole map. A finer grid shows a part of it.' : 'This is a part of the map. Choose the coarsest grid to go back to the whole.') : chosen === NATIVE ? 'The whole map.' : `Covers ${PARTS[chosen].map(v => (v / 1000).toFixed(1)).join(' × ')} km. Move the map until the frame lies where you want it.`;
+    $('cell-load').hidden = chosen === CELL; $('cell-load').textContent = chosen === NATIVE ? 'Load the whole map' : 'Load this part';
+    dirty = true;
+  };
+  $('cells').onchange = e => {
+    chosen = +e.target.value;
+    // Zoom so that the frame can be seen and is not tiny.
+    if (PARTS[chosen] && chosen !== CELL) { const s = Math.max(PARTS[chosen][0] / size.w, PARTS[chosen][1] / size.h); if (view.mpp < 1.1 * s || view.mpp > 8 * s) { view.mpp = 1.1 * s > view.mpp ? 1.4 * s : 5 * s; keepInside(); shown = null; } }
+    tellGrid();
+  };
+  $('cell-load').onclick = () => {
+    const q = new URLSearchParams(location.search);
+    for (const k of ['cell', 'e2', 'n2']) q.delete(k);
+    if (chosen !== NATIVE) { const [x, y] = middle(); q.set('cell', chosen); q.set('e2', Math.round(x + site.origin[0])); q.set('n2', Math.round(y + site.origin[1])); }
+    location.search = q;
+  };
+  tellGrid();
+}
+
 // ---- time and changes ----------------------------------------------------
 
 function show(t) {
   year = Math.max(0, Math.min(LAST_YEAR, Math.round(t / STEP_YEARS) * STEP_YEARS));
   river.advanceTo(year);
+  if (wanted === 'year') yearMap();
   dirty = true;
 }
 function play(on) {
@@ -433,6 +530,7 @@ function change(action) {
 }
 function setting(name, value) {
   change(() => {
+    if (past) { river.p[name] = value; visits.first.fill(0); river.reset(); river.advanceTo(year); return; }
     const held = river.heldAt(year);
     river.p[name] = value;
     if (year === 0) { startOver(held); return; }
@@ -463,7 +561,7 @@ $('other').onclick = () => {
 };
 $('restart').onclick = () => { play(false); change(() => startOver(true)); show(0); news(); };
 
-for (const [id, toModel] of [['width', v => v], ['erosion', v => v], ['downhill', v => v], ['arms', v => v], ['bedload', v => v], ['rise', v => v], ['sediment', v => v * 1000]]) {
+for (const [id, toModel] of [['width', v => v], ['erosion', v => v], ['downhill', v => v], ['arms', v => v], ['bedload', v => v], ['wind', v => v], ['rise', v => v], ['sediment', v => v * 1000]]) {
   if ($(id)) $(id).oninput = e => setting(id, toModel(+e.target.value));
 }
 for (const b of document.querySelectorAll('[data-rise]')) b.onclick = () => { $('rise').value = b.dataset.rise; setting('rise', +b.dataset.rise); };
@@ -487,6 +585,14 @@ for (const q of document.querySelectorAll('.q')) q.onclick = () => {
 function news() {
   if (!terrain) return;
   if (many) return progress();
+  if (past) {
+    const y = NOW - year, turn = river.turn;
+    if (!year) say(river.p.past.note + (turn ? ' Drag the timeline back.' : ''));
+    else if (year < turn) say(`${y}. The river lies where it lies today` + (y >= 1844 && $('year-map') ? ', the map shows that year.' : '.'));
+    else if (year === turn) say(river.p.past.note);
+    else say(`${y}. One possible course. ` + (y >= 1844 ? 'Compare it with the map of that year.' : 'The maps used here begin in 1844.'));
+    return;
+  }
   const s = river.states[year / STEP_YEARS], held = river.heldAt(year), k = river.states.findIndex(x => x.join && x.route === 'lake');
   if (k > 0 && year >= k * STEP_YEARS && s.join) say(`In year ${k * STEP_YEARS} the ${NAME} ${site.joinText}. It no longer flows through the ${lake.name}.`);
   else if (held) say(playing || year ? 'The banks are held, so the river stays where it is.' + (lake ? ' Only the delta grows.' : '') : 'Terrain loaded. Release the banks to let the river move.');
@@ -496,15 +602,17 @@ function news() {
 // ---- likelihood: many courses at once ------------------------------------
 
 let runs = [], job = 0, workers = [], waiting = 0, chanceOf = '';
-const grid = { w: (FRAME.x1 - FRAME.x0) / (4 * CELL), h: (FRAME.y1 - FRAME.y0) / (4 * CELL) };
+const FC = river.field.data.cell, grid = { w: (FRAME.x1 - FRAME.x0) / FC, h: (FRAME.y1 - FRAME.y0) / FC };
 
 function stopRuns() { clearTimeout(waiting); workers.forEach(w => w.terminate()); workers = []; }
 function recount() { if (many) { stopRuns(); say('Calculating courses', 'loading'); waiting = setTimeout(startRuns, 500); } else runs = []; }
 function startRuns() {
   stopRuns(); runs = []; chanceOf = ''; job++;
-  const small = coarser(terrain.data);
+  let small = coarser(terrain.data);
+  while (small.cell < 4) small = coarser(small);
   const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), p = river.p, now = job;
-  const params = { width: p.width, erosion: p.erosion, downhill: p.downhill, sediment: p.sediment, rise: p.rise, natural: p.natural, arms: p.arms, bedload: p.bedload, route: lake ? $('route').querySelector('input:checked').value : 'lake' };
+  const params = { width: p.width, erosion: p.erosion, downhill: p.downhill, sediment: p.sediment, rise: p.rise, natural: p.natural, arms: p.arms, bedload: p.bedload, route: lake && !past ? $('route').querySelector('input:checked').value : 'lake' };
+  if (past) { params.past = p.past; params.wind = p.wind; params.arms = 0; }
   for (let i = 0; i < n; i++) {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
     w.onmessage = ({ data }) => {
@@ -516,13 +624,14 @@ function startRuns() {
       if (runs.length === COURSES) stopRuns();
     };
     w.onerror = e => { console.error(e); say('The likelihood map could not be calculated in this browser.', 'error'); };
-    w.postMessage({ job, site: { ...site, z: null, outside: null }, field: river.field.data, ground: small, params, seeds: Array.from({ length: COURSES }, (_, k) => k + 1).filter(k => k % n === i) });
+    w.postMessage({ job, past, site: { ...river.site, z: null, outside: null }, field: river.field.data, ground: small, params, seeds: Array.from({ length: COURSES }, (_, k) => k + 1).filter(k => k % n === i) });
     workers.push(w);
   }
   progress(); dirty = true;
 }
 function progress() {
   if (runs.length < COURSES) say(`Calculating courses: ${runs.length} of ${COURSES}`, 'loading');
+  else if (past) say(year <= river.turn ? `All ${COURSES} possible pasts calculated. Move the timeline back beyond ${NOW - river.turn}.` : `Share of ${COURSES} possible pasts that lay here between ${NOW - year} and ${NOW - river.turn}. Point at the map for the number.`);
   else say(year < 100 ? 'All 60 courses calculated. Move the timeline to see how the picture spreads.' : `Share of ${COURSES} courses that have passed a place by year ${year}. Point at the map for the number.`);
 }
 let counts = null;
@@ -539,7 +648,7 @@ function chance() {
 function setView(v) {
   many = v === 'many';
   play(false);
-  if (many) { if (year < 100) show(500); if (runs.length < COURSES) startRuns(); else progress(); } else { stopRuns(); if (runs.length < COURSES) runs = []; news(); }
+  if (many) { if (past ? year < river.turn + 100 : year < 100) show(past ? river.turn + 300 : 500); if (runs.length < COURSES) startRuns(); else progress(); } else { stopRuns(); if (runs.length < COURSES) runs = []; news(); }
   dirty = true;
 }
 $('view').onchange = e => setView(e.target.value);
@@ -550,6 +659,7 @@ const pictures = {};
 let wanted = '';
 const GROUND = {
   '': 'Tint on the plain: height above or below the river nearby. Light is low. Old channels appear as threads.',
+  year: 'swisstopo map of the year on the timeline, from 1844 on.',
   hold: 'Light ground gives way, dark ground holds: rock near the surface, steep slopes, high banks and your borders. The faint patches are random differences between banks.',
   'ch.swisstopo.geologie-geocover': 'GeoCover. On maps with 2 m terrain the model reads it: rock holds, moraine and scree give way slowly.',
   'ch.swisstopo.hiks-dufour': 'Dufour map, 19th century.',
@@ -563,6 +673,7 @@ async function ground(layer) {
   $('sub-ground').textContent = document.querySelector(`#under input[value="${layer}"]`).nextElementSibling.textContent;
   dirty = true;
   if (!layer) { drawing.setUnder(null, 0); return; }
+  if (layer === 'year') { mapShown = 0; yearMap(); return; }
   if (layer === 'hold') { if (terrain) drawing.setUnder(terrain.resistance(river.seed, river.depth ? river.depth[1] : 1), 3); return; }
   try {
     if (!pictures[layer]) {
@@ -580,6 +691,29 @@ async function ground(layer) {
   dirty = true;
 }
 $('under').onchange = e => ground(e.target.value);
+
+// The map of the year on the timeline. While playing, every ten years.
+let mapAsked = 0, mapShown = 0, mapWait = 0;
+const yearMaps = new Map();
+function yearMap() {
+  const y = Math.min(2021, NOW - year), n = ++mapAsked;
+  clearTimeout(mapWait);
+  if (y < 1844) { drawing.setUnder(null, 0); mapShown = n; $('ground-text').textContent = 'No map: the maps used here begin in 1844.'; return; }
+  if (playing && year % 10) return;
+  mapWait = setTimeout(async () => {
+    try {
+      if (!yearMaps.has(y)) {
+        const r = await fetch(wmsUrl('ch.swisstopo.zeitreihen', Math.round(Math.min(2400, drawing.maxTex) * Math.min(1, (FRAME.x1 - FRAME.x0) / (FRAME.y1 - FRAME.y0))), y));
+        if (!r.ok || !(r.headers.get('content-type') || '').startsWith('image')) throw new Error('WMS ' + r.status);
+        yearMaps.set(y, await createImageBitmap(await r.blob()));
+        if (yearMaps.size > 14) { const k = yearMaps.keys().next().value; yearMaps.get(k).close(); yearMaps.delete(k); }
+      }
+      if (wanted !== 'year' || n < mapShown || NOW - year < 1844 || !yearMaps.has(y)) return;
+      mapShown = n; drawing.setUnder(yearMaps.get(y), 1); dirty = true;
+      $('ground-text').textContent = `Map as of ${y}, swisstopo. Not every place was mapped from the start.`;
+    } catch (e) { console.error(e); if (wanted === 'year') $('ground-text').textContent = `The map of ${y} did not arrive. Move the timeline to retry.`; }
+  }, playing ? 0 : 200);
+}
 
 // ---- lettering -----------------------------------------------------------
 
@@ -614,11 +748,11 @@ function readout() {
   if (!t || tool) return;
   const lines = [];
   if (many && counts && !t.lake) {
-    const n = counts[Math.floor((FRAME.y1 - y) / (4 * CELL)) * grid.w + Math.floor((x - FRAME.x0) / (4 * CELL))];
-    lines.push(`${n} of ${runs.length} courses by year ${year}`);
+    const n = counts[Math.floor((FRAME.y1 - y) / FC) * grid.w + Math.floor((x - FRAME.x0) / FC)];
+    lines.push(past ? `${n} of ${runs.length} possible pasts, back to ${NOW - year}` : `${n} of ${runs.length} courses by year ${year}`);
   } else if (!many && !t.lake) {
-    const f = visits.first[Math.floor((FRAME.y1 - y) / (2 * CELL)) * visits.w + Math.floor((x - FRAME.x0) / (2 * CELL))];
-    if (f > 1 && f <= year / STEP_YEARS + 1) lines.push(`River first here in year ${(f - 1) * STEP_YEARS}`);
+    const f = visits.first[Math.floor((FRAME.y1 - y) / visits.cell) * visits.w + Math.floor((x - FRAME.x0) / visits.cell)];
+    if (f > 1 && f <= year / STEP_YEARS + 1) lines.push(past ? `River last here around ${NOW - (f - 1) * STEP_YEARS}` : `River first here in year ${(f - 1) * STEP_YEARS}`);
   }
   if (!t.lake) {
     lines.push(`${t.z.toFixed(1)} m a.s.l.` + (Math.abs(t.above) < 60 ? `, ${Math.abs(t.above).toFixed(1)} m ${t.above < 0 ? 'below' : 'above'} the river` : ''));
@@ -653,7 +787,7 @@ function scene() {
     drawing.setDelta(soft);
   }
   if (many) chance();
-  return { river, index, context, canal, dpr: size.dpr, banks: held ? banks : null, likely: many };
+  return { river, index, context, canal, dpr: size.dpr, banks: held ? banks : null, likely: many, past };
 }
 
 const rows = list => list.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
@@ -667,11 +801,14 @@ function report() {
   for (let i = 0; i <= index; i++) { const q = river.states[i]; if (q.fresh === undefined) q.fresh = visits.mark(q, i + 1); }
   let area = 0;
   for (let i = 1; i <= index; i++) area += river.states[i].fresh;
-  if (many && runs.length > 4) {
+  if (past && !many) {
+    const d = describe(s, river);
+    setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off since', d.cuts], ['Ground crossed since', area.toFixed(area < 1 ? 2 : 1) + ' km²']]));
+  } else if (many && runs.length > 4) {
     const col = k => runs.map(r => r.stats[index * 7 + k]).sort((a, b) => a - b), q = (v, f) => v[Math.min(v.length - 1, Math.floor(f * v.length))];
     const range = (k, d, u) => { const v = col(k); return `${q(v, .5).toFixed(d)}${u} <small>${q(v, .1).toFixed(d)}–${q(v, .9).toFixed(d)}</small>`; };
     const past = col(5).filter(v => v).length;
-    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off', range(1, 0, '')], ['Ground reworked', range(2, site.defaults.width < 40 ? 2 : 1, ' km²')], ...(lake ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${past} of ${runs.length}`]] : [])]));
+    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off' + (past ? ' since' : ''), range(1, 0, '')], [past ? 'Ground crossed since' : 'Ground reworked', range(2, site.defaults.width < 40 ? 2 : 1, ' km²')], ...(lake && !past ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${past} of ${runs.length}`]] : [])]));
   } else if (!many) {
     const d = describe(s, river);
     setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off', d.cuts], ['Ground reworked', area.toFixed(area < 1 ? 2 : 1) + ' km²'], ['Eroded', volume(s.cut)], ['Laid down', volume(s.fill)], ...(lake ? [['New land in the lake', d.land.toFixed(2) + ' km²'], [`${NAME} flows`, d.join ? 'past the lake' : 'into the lake']] : [['Side arms', d.arms]])]));
@@ -679,7 +816,12 @@ function report() {
   $('banks').setAttribute('aria-checked', held);
   $('banks-text').textContent = held ? 'Banks held' : 'Banks released';
   $('sub-view').textContent = many ? `Median of ${runs.length} courses, small: 10th to 90th percentile` : 'One possible course of many';
-  setHtml($('view-text'), many
+  $('o-wind').textContent = (+$('wind').value).toFixed(1) + ' × the valley';
+  $('other').textContent = past ? 'Another past' : 'Another course';
+  setHtml($('view-text'), past ? (many
+    ? 'Sixty possible pasts, each with other loops. Bright ground lay in the way of many of them. This is likelihood within the model: old channels in the terrain and drillings would have to confirm it. <a href="method.html#past" style="color:var(--link)">How the past is calculated</a>'
+    : 'Back to the correction the course is known. Before that it is one of many that could have led to the old bed. Press Another past to see others.')
+    : many
     ? 'Sixty courses with different banks. Width, erosion and sediment vary around your settings, because nobody knows them exactly. All start at year 0 with released banks. This is likelihood within the model, not in reality. <a href="method.html#likelihood" style="color:var(--link)">How far to trust it</a>'
     : 'This exact course will almost certainly never happen: small differences in the banks lead elsewhere. Press Another course to see that, or Likelihood for what the courses share.');
   if (lake) {
@@ -695,10 +837,11 @@ function report() {
   $('o-corridor').textContent = $('corridor').value === '0' ? 'off' : $('corridor').value + ' m';
   $('o-downhill').textContent = (+$('downhill').value).toFixed(1);
   $('year').value = year;
-  $('year').setAttribute('aria-valuetext', `Year ${year}`);
-  $('o-year').textContent = 'Year ' + year;
+  $('year').setAttribute('aria-valuetext', past ? String(NOW - year) : `Year ${year}`);
+  $('o-year').textContent = past ? NOW - year : 'Year ' + year;
   setHtml($('legend'), many
-    ? swatch([['#f2deae', 'over 80 %'], ['#baa878', '60 to 80 %'], ['#7d8c7d', '40 to 60 %'], ['#476978', '20 to 40 %'], ['#293d4f', '5 to 20 %'], ['#999', site.before ? 'river before 2025' : 'river today', 1]], 'Courses passing here')
+    ? swatch([['#f2deae', 'over 80 %'], ['#baa878', '60 to 80 %'], ['#7d8c7d', '40 to 60 %'], ['#476978', '20 to 40 %'], ['#293d4f', '5 to 20 %'], ['#999', site.before ? 'river before 2025' : 'river today', 1]], past ? 'Possible pasts here' : 'Courses passing here')
+    : past ? swatch([['#dbedf7', 'river in ' + (NOW - year), 1], ['#999', 'river today', 1], ['#dec9a1', 'left soon after'], ['#9e825c', 'left 90 years later'], ['#5c5c4f', 'left 300 years later']], 'River and ground')
     : swatch([['#dbedf7', 'river', 1], ['#6694b3', 'cut-off channel'], ['#dec9a1', 'left just now'], ['#9e825c', 'left 90 years ago'], ['#5c5c4f', 'left 300 years ago'], ...(lake ? [['#998563', 'delta, new land']] : []), ...(lake && river.p.natural ? [['#38566b', 'high water']] : [])], 'River and ground'));
   // Timeline: a bar while the banks are held, a tick for every cut-off, a mark
   // where the river leaves the lake.
@@ -709,7 +852,8 @@ function report() {
       from = e.t;
     }
     for (const t of new Set(river.oxbows.filter(o => o.loop).map(o => o.t))) html += `<i style="left:${t / 10}%"></i>`;
-    const k = river.states.findIndex(x => x.join && x.route === 'lake');
+    const k = past ? -1 : river.states.findIndex(x => x.join && x.route === 'lake');
+    if (past) html += `<em style="left:${(NOW - 1844) / 10}%">1844</em>`;
     if (k > 0) html += `<u style="left:${k * STEP_YEARS / 10}%"></u>`;
   }
   setHtml($('ticks'), html);
@@ -725,11 +869,11 @@ let before = 0;
 function frame(now) {
   const dt = Math.min(.1, (now - before) / 1000); before = now;
   if (playing) {
-    carry += dt * YEARS_PER_SECOND;
+    carry += dt * (past && NOW - year > 1844 ? 16 : YEARS_PER_SECOND);
     if (carry >= STEP_YEARS) {
       const was = river.states[year / STEP_YEARS].join;
       show(year + Math.floor(carry / STEP_YEARS) * STEP_YEARS); carry %= STEP_YEARS;
-      if (!many && river.states[year / STEP_YEARS].join !== was) news();
+      if (past) { if (!many) news(); } else if (!many && river.states[year / STEP_YEARS].join !== was) news();
       if (year >= LAST_YEAR) play(false);
     }
   }
@@ -752,8 +896,8 @@ $('save').onclick = () => {
   g.setTransform(k, 0, 0, k, 0, 0);
   g.textAlign = 'right'; g.lineJoin = 'round';
   g.font = '500 12px "Geist Mono", monospace';
-  halo(g, `${NAME} Released, ${many ? `share of ${runs.length} courses by` : 'model'} year ${year}. Data © swisstopo`, size.w - 16, size.h - 16, '#ededed');
-  c.toBlob(b => save(b, `${site.id}-released-${many ? 'likelihood-' : ''}year-${year}.png`));
+  halo(g, `${NAME} Released, ${many ? `share of ${runs.length} courses by` : 'model'} ${yearName()}. Data © swisstopo`, size.w - 16, size.h - 16, '#ededed');
+  c.toBlob(b => save(b, `${site.id}-released-${many ? 'likelihood-' : ''}${past ? 'back-to-' + (NOW - year) : 'year-' + year}.png`));
 };
 
 const controls = [...document.querySelectorAll('.side input, .side button, .time input, .time button')];
@@ -769,7 +913,9 @@ loadTerrain(t => say(t, 'loading')).then(t => {
   controls.forEach(c => { c.disabled = false; });
   listDrawn(); news();
   $('rock-note').textContent = t.cover ? `swissBEDROCK covers ${Math.round(t.cover.share * 100)} % of this map.` + (t.cover.share < .9 ? ` In the gaps ${t.geology ? 'mapped rock (GeoCover) and ' : ''}the slope decide${t.geology ? '' : 's'}.` : '') : t.geology ? 'Rock from GeoCover and the slope.' : 'Rock is estimated from the slope.';
-  if (t.got.missing.length) say(`Terrain loaded, but ${t.got.missing.join(' and ')} could not be read. ${t.got.missing.some(m => /BEDROCK|GeoCover/.test(m)) ? 'Rock is estimated from what is left, mainly the slopes.' : 'The coarser terrain fills in.'}`);
+  $('time').onchange = e => setTime(e.target.value === 'past');
+  if (query.get('time') === 'past') setTime(true);
+  if (lost) say(lost); else if (t.got.missing.length) say(`Terrain loaded, but ${t.got.missing.join(' and ')} could not be read. ${t.got.missing.some(m => /BEDROCK|GeoCover/.test(m)) ? 'Rock is estimated from what is left, mainly the slopes.' : 'The coarser terrain fills in.'}`);
 }).catch(e => {
   console.error(e);
   say('The terrain could not be loaded from swisstopo. Reload the page to try again.', 'error');

@@ -13,6 +13,8 @@ What would a river do if its banks were released? A river and delta model on swi
 | `rock.js` | Loose cover and rock from swissBEDROCK, GeoCover and the slope |
 | `section.js` | Sections on the screen and as SVG |
 | `own.js` | Reads terrain files, finds the way of a river, window for an own model |
+| `past.js` | The model backwards, and where the past of a river begins |
+| `detail.js` | Cuts a part out of a map for the 2 m or 0.5 m grid |
 | `field.js` | The ground as the river feels it |
 | `worker.js` | Calculates 60 courses in the background for the likelihood map |
 | `terrain.js` | Loads the ground from swisstopo; flood map of the lake |
@@ -27,9 +29,11 @@ There is no build step. Any static web server works, for example `python3 -m htt
 
 `?place=linth`, `kander`, `aare` or `blatten` opens a map. `?place=anywhere&e=2693000&n=1272000&extent=wide&river=Thur` opens any river: `e` and `n` are LV95 coordinates of the centre, `extent` is `wide` (13 × 10 km, 10 m grid) or `close` (5 × 4 km, 2 m grid), `river` is the name in swissTLM3D.
 
+Add `&time=past` to open a map in the past. Add `&cell=2&e2=2717800&n2=1227060` (or `cell=0.5`) to open a part on a finer grid; `e2` and `n2` are its centre in LV95.
+
 ## Adding a prepared map
 
-Copy `sites/aare.js`, change it, add the id to `SITES` in `app.js` and a link to `#places` in `index.html`. The frame must be a multiple of four cells in both directions.
+Copy `sites/aare.js`, change it, add the id to `SITES` in `app.js` and a link to `#places` in `index.html`. The frame must be a multiple of four cells in both directions. `past` holds the old course and its year.
 
 ## Settings in the code
 

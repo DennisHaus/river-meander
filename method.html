@@ -77,6 +77,27 @@ movement = push × depth of the channel / height of the bank
     <li><b>Your terrain.</b> Lay a design or a survey over a map. With Swiss coordinates (LV95 or LV03) it falls into place, otherwise you enter where its origin lies. The river looks for its way across it, and the model starts at year 0. In meshes from Rhino the flatter axis is taken as the height.</li>
   </ul>
 
+  <h2 id="grid">Terrain grid: 10, 2 or 0.5 metres</h2>
+  <p>The finer the grid, the smaller the part of the map, because the browser has to hold every cell. Choose the grid in the Ground section, move the map until the frame lies where you want it, and load the part. The address keeps your choice.</p>
+  <div class="wide"><table>
+    <tr><th>Grid</th><th>Covers</th><th>Source</th></tr>
+    <tr><td>10 m</td><td>The whole map</td><td>swissALTIRegio</td></tr>
+    <tr><td>2 m</td><td>4.8 × 3.8 km</td><td>swissALTI3D, about 20 MB</td></tr>
+    <tr><td>0.5 m</td><td>1.2 × 1 km</td><td>swissALTI3D, up to about 40 MB</td></tr>
+  </table></div>
+  <p>A finer grid shows dams, ditches and old channels that the coarse one swallows. It does not make the forecast more certain. On a part, the river is held where it enters and leaves, and lakes stay as they are. The debris in Blatten remains at 2&nbsp;m, because the scan was reduced to that.</p>
+
+  <h2 id="past">Into the past</h2>
+  <p>The timeline can also run backwards, from 2026 to 1026. It has three stages:</p>
+  <ul>
+    <li><b>Back to the correction</b> the river lies where it lies today. Back to 1844 the page shows the swisstopo map of each year underneath.</li>
+    <li><b>In the year of the correction</b> it takes its old bed. For the Linth (1811) the lower part follows the “Spett Linth” and “Alte Linth” on the Dufour map of 1860. The Aare between Thun and Kiesen (1871) follows the Dufour map of 1864. For the Kander (1714) no map here is old enough, so the bed is taken from the ground. For Blatten it is the Lonza before the landslide.</li>
+    <li><b>Before that</b> the model runs backwards. Every bend moves the way it came: it gets smaller and wanders upstream. Loops that the river cut off later come back.</li>
+  </ul>
+  <p>For any river you can trace an old course yourself: move the timeline to an old map, choose “Old course” in the Draw section and click along the river. The past then starts from your line, in the year you enter.</p>
+  <p>The part before the maps is invented within limits. Running backwards has no single answer, because many pasts lead to the same river. Which loops came back, where and how large, is drawn at random, on ground low enough to have been river. How winding the river was is your choice. Short waves are smoothed away, because they would grow without end backwards. The ground itself stays as it is today, so sections show no erosion in the past.</p>
+  <p>“Likelihood” shows which ground lay in the way of many of 60 such pasts. To know where the river really ran, compare it with old channels in the fine terrain, with older maps from the archives, and with drillings.</p>
+
   <h2>Lakes and their shorelines</h2>
   <p>The Walensee has no weir, so its level follows the weather and the outlet. Annual means at the Murg gauge lie between 418.70 and 419.41&nbsp;m, on average 419.03&nbsp;m. Before the Linth correction the lake stood about 5.5&nbsp;m higher, because gravel at the Ziegelbrücke dammed up its outlet. Weesen and Walenstadt were under water again and again.</p>
   <p>The shoreline in the model changes for these reasons:</p>
@@ -183,6 +204,7 @@ movement = push × depth of the channel / height of the bank
     <li>Blatten: scan of 24 April 2026, <a href="https://dennishaus.github.io/spatial-library-blatten/">Spatial Library Blatten</a>.</li>
     <li>Anywhere: mean discharge, catchment areas and bed widths (ecomorphology), © FOEN.</li>
     <li>Rock: <a href="https://opendata.swiss/en/dataset/swissbedrock">swissBEDROCK</a> and GeoCover, © swisstopo. Movement of the bed as diffusion: Paola, C., Heller, P. L. and Angevine, C. L. (1992), Basin Research 4.</li>
+    <li>Old maps: swisstopo, “A journey through time”, 1844 to 2021.</li>
     <li>Terrain swissALTIRegio and swissALTI3D, lake bed swissBATHY3D, water swissTLM3D, names swissNAMES3D, historical maps, GeoCover and SWISSIMAGE: © swisstopo.</li>
     <li>Inspired by <a href="https://rivers.roberthodgin.com/">River Scars</a> by Robert Hodgin. The code here was written separately.</li>
   </ul>

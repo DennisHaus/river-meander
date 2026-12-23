@@ -95,9 +95,10 @@ export class Ground {
   give(x, y, ux, uy, bed, depth, half) {
     const c = this.g.cell;
     let k = 1;
+    if (this.g.walls) for (let s = .5 * c; s <= Math.max(1.5 * c, 3); s += c) { const q = this.cell(x + ux * (half + s), y + uy * (half + s)); if (q < 0 || this.g.walls[q]) return 0; }
     for (const s of [.5 * c, 1.5 * c]) {
       const px = x + ux * (half + s), py = y + uy * (half + s), q = this.cell(px, py);
-      if (q < 0 || (this.g.walls && this.g.walls[q])) return 0;
+      if (q < 0) return 0;
       // Rock holds, unless it lies below the river's gravel.
       if (this.g.rock[q] > bed + .6 * depth) return 0;
       const e = this.geoAt(px, py);

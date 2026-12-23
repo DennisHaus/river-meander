@@ -1,8 +1,8 @@
 // terrain.js: loads the ground from swisstopo and prepares it.
 //
 // Large places: swissALTIRegio, 10 m grid, one cloud optimised GeoTIFF of which
-// only the tiles under the place are fetched. Small places: swissALTI3D, 2 m
-// grid, one file per square kilometre. Straight from data.geo.admin.ch.
+// only the tiles under the place are fetched. Small places: swissALTI3D, 2 m or
+// 0.5 m grid, one file per square kilometre. Straight from data.geo.admin.ch.
 
 import { makeField, patchSize, FREE, FIRM, noise } from './field.js';
 import { fetchCover, fetchGeology, groundData } from './rock.js';
@@ -23,10 +23,10 @@ export function choose(s) {
   W = Math.round((FRAME.x1 - FRAME.x0) / C); H = Math.round((FRAME.y1 - FRAME.y0) / C);
 }
 
-export const wmsUrl = (layer, w) =>
+export const wmsUrl = (layer, w, year) =>
   'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&STYLES=&CRS=EPSG:2056&FORMAT=image/jpeg'
   + `&LAYERS=${layer}&BBOX=${E0 + FRAME.x0},${N0 + FRAME.y0},${E0 + FRAME.x1},${N0 + FRAME.y1}`
-  + `&WIDTH=${w}&HEIGHT=${Math.round(w * H / W)}`;
+  + `&WIDTH=${w}&HEIGHT=${Math.round(w * H / W)}` + (year ? `&TIME=${year}1231` : '');
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
@@ -59,7 +59,7 @@ function degrees(e, n) {
     (16.9023892 + 3.238272 * x - .270978 * y * y - .002528 * x * x - .0447 * y * y * x - .014 * x * x * x) * 100 / 36];
 }
 
-// The 2 m terrain over the coarse one. Returns how many square kilometres came.
+// The 2 m or 0.5 m terrain over the coarse one. Returns how many square kilometres came.
 async function fetchFine(z) {
   const { fromUrl } = await import(GEOTIFF);
   const a = degrees(E0 + FRAME.x0 + 5, N0 + FRAME.y0 + 5), b = degrees(E0 + FRAME.x1 - 5, N0 + FRAME.y1 - 5), files = new Map();
@@ -71,7 +71,7 @@ async function fetchFine(z) {
     for (const f of j.features) {
       const m = /_(\d{4})_(\d{4})-(\d{4})$/.exec(f.id);
       if (!m) continue;
-      const x = Object.values(f.assets).map(v => v.href).find(h => /_2_2056_5728\.tif$/.test(h)), key = m[2] + '-' + m[3], old = files.get(key);
+      const x = Object.values(f.assets).map(v => v.href).find(h => (C < 2 ? /_0\.5_2056_5728\.tif$/ : /_2_2056_5728\.tif$/).test(h)), key = m[2] + '-' + m[3], old = files.get(key);
       if (x && (!old || old.year < +m[1])) files.set(key, { year: +m[1], url: x, e: m[2] * 1000, n: m[3] * 1000 + 1000 });
     }
     url = (j.links.find(l => l.rel === 'next') || {}).href;
@@ -82,11 +82,15 @@ async function fetchFine(z) {
     while (i < todo.length) {
       const t = todo[i++];
       try {
-        const image = await (await fromUrl(t.url)).getImage(), w = image.getWidth(), h = image.getHeight(), [d] = await image.readRasters({ samples: [0] });
-        for (let q = 0; q < h; q++) {
-          const y = Math.floor((N0 + FRAME.y1 - t.n) / C + q);
+        // Only the part of the file that is needed, in pieces of a megabyte.
+        const image = await (await fromUrl(t.url, { blockSize: 1048576, cacheSize: 60 })).getImage(), R = 1000 / image.getWidth(), top = N0 + FRAME.y1;
+        const p0 = Math.max(0, Math.round((E0 + FRAME.x0 - t.e) / R)), p1 = Math.min(1000 / R, Math.round((E0 + FRAME.x1 - t.e) / R)), q0 = Math.max(0, Math.round((t.n - top) / R)), q1 = Math.min(1000 / R, Math.round((t.n - N0 - FRAME.y0) / R)), w = p1 - p0;
+        if (w <= 0 || q1 <= q0) continue;
+        const [d] = await image.readRasters({ window: [p0, q0, p1, q1], samples: [0] });
+        for (let q = q0; q < q1; q++) {
+          const y = Math.round((top - t.n) / C + q);
           if (y < 0 || y >= H) continue;
-          for (let p = 0; p < w; p++) { const x = Math.floor((t.e - E0 - FRAME.x0) / C + p), v = d[q * w + p]; if (x >= 0 && x < W && v > 0 && v < 5000) z[y * W + x] = v; }
+          for (let p = p0; p < p1; p++) { const x = Math.round((t.e - E0 - FRAME.x0) / C + p), v = d[(q - q0) * w + p - p0]; if (x >= 0 && x < W && v > 0 && v < 5000) z[y * W + x] = v; }
         }
         good++; years.push(t.year);
       } catch (e) { console.warn(t.url, e); }
@@ -187,6 +191,16 @@ function lowerLake(w, h) {
   return m;
 }
 
+// Lakes on a finer part of the map: perfectly flat ground at lake level.
+function stillWater(z, m) {
+  if (!site.still) return;
+  const r = Math.max(1, Math.round(4 / C));
+  for (let j = r; j < H - r; j++) for (let i = r; i < W - r; i++) {
+    const c = j * W + i, v = z[c];
+    if (Math.abs(v - site.still) < 1.2 && [c - r, c + r, c - r * W, c + r * W].every(q => Math.abs(z[q] - v) < .02)) m[c] = 255;
+  }
+}
+
 function blur(a, w, h, r) {
   const b = new Float32Array(a.length);
   for (let pass = 0; pass < 2; pass++) {
@@ -206,25 +220,31 @@ function blur(a, w, h, r) {
 
 // What the river feels: the ground on a 40 m grid, smoothed so far that dams,
 // roads and the canals themselves no longer count.
-function fieldData(rem, flood) {
-  const k = 4, w = W / k, h = H / k, g = new Float32Array(w * h), wet = new Float32Array(w * h).fill(99), all = new Uint8Array(16), lake = lowerLake(w, h);
+// Cells of the terrain to one cell of the field: at least four, and 8 m.
+const fieldStep = () => Math.max(4, Math.round(2 / C) * 4);
+
+function fieldData(rem, flood, still) {
+  const k = fieldStep(), w = W / k, h = H / k, g = new Float32Array(w * h), wet = new Float32Array(w * h).fill(99), all = new Uint8Array(k * k), half = k * k / 2, lake = lowerLake(w, h);
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     let s = 0, n = 0;
-    for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) { const c = (j * k + v) * W + i * k + u; s += clamp(rem[c], -6, 60); if (!flood[c]) n++; }
-    g[j * w + i] = s / 16;
-    if (n > 8) lake[j * w + i] = 255;
+    for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) { const c = (j * k + v) * W + i * k + u; s += clamp(rem[c], -6, 60); if (!flood[c] || still[c]) n++; }
+    g[j * w + i] = s / (k * k);
+    if (n > half) lake[j * w + i] = 255;
     // The lake gets here when more than half of the cell is under water.
     for (let v = 0, q = 0; v < k; v++) for (let u = 0; u < k; u++) all[q++] = flood[(j * k + v) * W + i * k + u];
     all.sort();
-    if (all[8] < 255) wet[j * w + i] = all[8] * FLOOD_STEP;
+    if (all[half] < 255) wet[j * w + i] = all[half] * FLOOD_STEP;
   }
-  blur(g, w, h, 2);
-  return { frame: { x0: FRAME.x0, x1: FRAME.x1, y0: FRAME.y0, y1: FRAME.y1 }, cell: 4 * C, w, h, above: g, lake, flood: wet };
+  // Smoothed over some river widths on every grid. Otherwise the pull of low
+  // ground would hold a river in the furrow of its own canal.
+  blur(g, w, h, Math.max(2, Math.floor(1.3 * site.defaults.width / (k * C))));
+  return { frame: { x0: FRAME.x0, x1: FRAME.x1, y0: FRAME.y0, y1: FRAME.y1 }, cell: k * C, w, h, above: g, lake, flood: wet };
 }
 
 // z: the ground; before: the ground without new deposits, or null.
 export function prepare(z, before, cover, geology) {
   const rem = aboveRiver(z), flood = floodMap(z), lower = lowerLake(W, H);
+  stillWater(z, lower);
   const floor = new Float32Array(W * H);
   for (let i = 0; i < floor.length; i++) floor[i] = z[i] - rem[i];
   // For the picture: r light on the slopes, g light on the plain (relief times
@@ -244,7 +264,7 @@ export function prepare(z, before, cover, geology) {
     }
     return tex;
   }
-  const field = makeField(fieldData(rem, flood)), data = groundData(site, C, W, H, z, before, cover, geology);
+  const field = makeField(fieldData(rem, flood, lower)), data = groundData(site, C, W, H, z, before, cover, geology);
   if (site.before && before) {
     const l = resample(site.before, 20), zz = new Float32Array(l.length);
     let low = Infinity;
@@ -261,11 +281,11 @@ export function prepare(z, before, cover, geology) {
     },
     // How firmly the model's ground holds: light free, dark firm.
     resistance(seed, depth) {
-      const d = field.data, px = new Uint8Array(d.w * d.h * 4), patch = patchSize(site);
+      const d = field.data, K = d.cell / C, px = new Uint8Array(d.w * d.h * 4), patch = patchSize(site);
       for (let j = 0, c = 0; j < d.h; j++) for (let i = 0; i < d.w; i++, c++) {
-        const x = FRAME.x0 + (i + .5) * 4 * C, y = FRAME.y1 - (j + .5) * 4 * C, k = (j * 4 + 2) * W + i * 4 + 2, up = Math.max(0, z[k] - floor[k]);
+        const x = FRAME.x0 + (i + .5) * d.cell, y = FRAME.y1 - (j + .5) * d.cell, k = (j * K + K / 2) * W + i * K + K / 2, up = Math.max(0, z[k] - floor[k]);
         let free = depth / (depth + up);
-        if (data.geo) free *= data.geo[Math.min(data.gh - 1, Math.floor((j + .5) * 4 * C / data.gcell)) * data.gw + Math.min(data.gw - 1, Math.floor((i + .5) * 4 * C / data.gcell))] / 100;
+        if (data.geo) free *= data.geo[Math.min(data.gh - 1, Math.floor((j + .5) * d.cell / data.gcell)) * data.gw + Math.min(data.gw - 1, Math.floor((i + .5) * d.cell / data.gcell))] / 100;
         if (data.rock[k] > floor[k] + .6 * depth || field.edge(x, y) || (data.walls && data.walls[k])) free = 0;
         free *= .6 + .4 * noise(x / patch, y / patch, seed);
         px.set([28 + 194 * free, 30 + 160 * free, 34 + 110 * free, 255], c * 4);
@@ -286,8 +306,8 @@ export async function loadTerrain(tell) {
     tell('Loading terrain from swisstopo');
     z = await fetchHeights();
     if (C <= 2) {
-      tell('Loading the 2 m terrain, about 20 MB');
-      try { got.fine = await fetchFine(z); if (got.fine.good < got.fine.of) got.missing.push('part of the 2 m terrain'); } catch (e) { console.warn(e); got.missing.push('the 2 m terrain'); }
+      tell(C < 2 ? 'Loading the 0.5 m terrain, some 20 to 40 MB' : 'Loading the 2 m terrain, about 20 MB');
+      try { got.fine = await fetchFine(z); if (got.fine.good < got.fine.of) got.missing.push(`part of the ${C} m terrain`); } catch (e) { console.warn(e); got.missing.push(`the ${C} m terrain`); }
     }
   }
   if (site.patch) {
@@ -302,7 +322,7 @@ export async function loadTerrain(tell) {
 
 // Without terrain: a flat plain with no lake.
 export const flatField = () => {
-  const w = W / 4, h = H / 4;
-  return makeField({ frame: { x0: FRAME.x0, x1: FRAME.x1, y0: FRAME.y0, y1: FRAME.y1 }, cell: 4 * C, w, h, above: new Float32Array(w * h), lake: new Uint8Array(w * h) });
+  const k = fieldStep(), w = W / k, h = H / k;
+  return makeField({ frame: { x0: FRAME.x0, x1: FRAME.x1, y0: FRAME.y0, y1: FRAME.y1 }, cell: k * C, w, h, above: new Float32Array(w * h), lake: new Uint8Array(w * h) });
 };
 export { FREE, FIRM };

@@ -35,6 +35,7 @@ const DEFAULTS = {
   sediment: 0,          // brought into the lake, m3 a year
   rise: 0,              // lake level above its present mean, m
   natural: false,       // does the level swing by itself?
+  wind: 1.4,            // past only: length of the river against its valley
   route: 'lake',        // or 'old': the bed before the correction
 };
 const WET = 0.15;       // m of water that count as lake
@@ -68,8 +69,8 @@ export function lengthOf(p) {           // p: flat Float32Array x0 y0 x1 y1 ...
   for (let i = 2; i < p.length; i += 2) L += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
   return L;
 }
-const flat = l => Float32Array.from(l.flat());
-const pairs = p => { const l = []; for (let i = 0; i < p.length; i += 2) l.push([p[i], p[i + 1]]); return l; };
+export const flat = l => Float32Array.from(l.flat());
+export const pairs = p => { const l = []; for (let i = 0; i < p.length; i += 2) l.push([p[i], p[i + 1]]); return l; };
 
 const NONE = new Float32Array(0);
 
@@ -703,8 +704,8 @@ export class River {
   }
 }
 
-const split = p => { const x = [], y = []; for (let i = 0; i < p.length; i += 2) { x.push(p[i]); y.push(p[i + 1]); } return { x, y }; };
-const weave = ({ x, y }) => { const p = new Float32Array(x.length * 2); for (let i = 0; i < x.length; i++) { p[2 * i] = x[i]; p[2 * i + 1] = y[i]; } return p; };
+export const split = p => { const x = [], y = []; for (let i = 0; i < p.length; i += 2) { x.push(p[i]); y.push(p[i + 1]); } return { x, y }; };
+export const weave = ({ x, y }) => { const p = new Float32Array(x.length * 2); for (let i = 0; i < x.length; i++) { p[2 * i] = x[i]; p[2 * i + 1] = y[i]; } return p; };
 
 // ---- which ground has the river been over? -------------------------------
 

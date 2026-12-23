@@ -91,9 +91,10 @@ export default {
   upper: { line: KANDER, q: 43 },
   lower: { line: AARE, q: 111, slope: 15 / 10000 },
   old: { line: OLD, year: 1714, label: 'Bed before 1714', note: 'The Kander takes the bed it had before 1714, through the Glütschbach valley to the Aare opposite the Zulg. The Thunersee gets no more gravel.' },
+  past: { year: 1714, old: OLD, note: 'Until 1714 the Kander flowed through the Glütschbach valley to the Aare. No map in this collection is that old: the bed is taken from the ground.' },
   base: [KANDER, AARE, OLD],
   lowerLake: null, water: WATER,
-  joinText: 'broke through to the Aare', past: 'past the lake',
+  joinText: 'broke through to the Aare',
   lake: {
     name: 'Thunersee', point: [20000, 73000], surface: 557.7, mean: 557.7, max: 4,
     floodBox: [13200, 36000, 64000, 78700], lakeBox: [13800, 32300, 64000, 77350],

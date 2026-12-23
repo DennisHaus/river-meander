@@ -39,10 +39,14 @@
       <h1 class="brand-title" id="title">Linth<br>Released</h1>
       <p class="brand-subtitle" id="subtitle"></p>
       <nav id="places" aria-label="Places">
-        <a href="?place=linth" data-place="linth">Linth</a><a href="?place=kander" data-place="kander">Kander</a><a href="?place=aare" data-place="aare">Aare</a><a href="?place=blatten" data-place="blatten">Blatten</a><a href="?place=anywhere" data-place="anywhere">Anywhere</a><a href="?place=own" data-place="own">Your terrain</a>
+        <div class="menu">
+          <button type="button" id="examples" aria-expanded="false" aria-controls="examples-list">Examples</button>
+          <div id="examples-list" hidden><a href="?place=linth" data-place="linth">Linth<small>Mollis to Obersee</small></a><a href="?place=kander" data-place="kander">Kander<small>into the Thunersee</small></a><a href="?place=aare" data-place="aare">Aare<small>Thun to Bern</small></a><a href="?place=blatten" data-place="blatten">Blatten<small>after the landslide</small></a></div>
+        </div><a href="?place=anywhere" data-place="anywhere">Anywhere</a><a href="?place=own" data-place="own">Your terrain</a>
       </nav>
       <div class="topbar-actions">
         <a class="button" href="method.html">Read me</a>
+        <button id="about" type="button">About</button>
         <button id="save" type="button">Export PNG</button>
         <button id="other" type="button">Another course</button>
         <button id="restart" type="button">Back to today</button>
@@ -51,6 +55,10 @@
 
     <div class="panels">
       <section class="block">
+        <div class="choice" id="time" role="group" aria-label="Direction in time">
+          <label><input type="radio" name="time" value="future" checked><span>Into the future</span></label>
+          <label><input type="radio" name="time" value="past"><span>Into the past</span></label>
+        </div>
         <button id="banks" type="button" role="switch" aria-checked="true">
           <span class="switch" aria-hidden="true"><i></i></span><span id="banks-text">Banks held</span>
         </button>
@@ -68,7 +76,7 @@
         </div>
       </details>
 
-      <details open class="only-lake">
+      <details open class="only-lake not-past">
         <summary><span class="panel-title" id="lake-title">Walensee</span><span class="panel-subtitle" id="sub-lake"></span></summary>
         <div class="body">
           <div class="slide"><label for="rise">Lake level</label><output id="o-rise"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-rise" aria-label="About the lake level">?</button>
@@ -104,13 +112,16 @@
           <div class="slide"><label for="erosion">Bank erosion</label><output id="o-erosion"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-erosion" aria-label="About bank erosion">?</button>
             <input id="erosion" type="range" min="0.5" max="6" step="0.25" value="2"></div>
           <p class="why" id="w-erosion" hidden>How far a fast bend moves sideways in a year where the bank is no higher than the channel is deep. High banks move more slowly, because more ground has to be carried away, and rock holds. It sets the pace, hardly the shape: twice the erosion shows roughly the same landscape in half the time. Loose gravel and sand would mean a high value, clay, roots and riprap a low one.</p>
-          <div class="slide"><label for="bedload">Gravel moved</label><output id="o-bedload"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-bedload" aria-label="About the gravel">?</button>
+          <div class="slide only-past"><label for="wind">Winding</label><output id="o-wind"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-wind" aria-label="About the winding">?</button>
+            <input id="wind" type="range" min="1" max="2.5" step="0.1" value="1.4"></div>
+          <p class="why" id="w-wind" hidden>How long the river was against the length of its valley. At 1 it ran straight, at 2 it was twice as long. Nobody knows this for the time before the maps, so try several values. The river gets there within 150 years of the old map, by taking back loops that were cut off later.</p>
+          <div class="slide not-past"><label for="bedload">Gravel moved</label><output id="o-bedload"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-bedload" aria-label="About the gravel">?</button>
             <input id="bedload" type="range" min="0" max="50000" step="500" value="10000"></div>
           <p class="why" id="w-bedload" hidden>How much gravel the river can carry in a year. It sets how fast the bed itself rises or falls: humps wear down, hollows fill, until the river falls evenly again. In Blatten this is how the Lonza cuts into the debris. At 0 the bed keeps its height.</p>
-          <div class="slide"><label for="downhill">Pull of low ground</label><output id="o-downhill"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-downhill" aria-label="About the pull of low ground">?</button>
+          <div class="slide not-past"><label for="downhill">Pull of low ground</label><output id="o-downhill"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-downhill" aria-label="About the pull of low ground">?</button>
             <input id="downhill" type="range" min="0" max="2" step="0.1" value="0.5"></div>
           <p class="why" id="w-downhill" hidden>How strongly the river drifts towards the lower side of the plain. At 0 only its own bends move it. At high values it searches out the old hollows.</p>
-          <div class="slide only-river"><label for="arms">Side arms</label><output id="o-arms"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-arms" aria-label="About side arms">?</button>
+          <div class="slide only-river not-past"><label for="arms">Side arms</label><output id="o-arms"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-arms" aria-label="About side arms">?</button>
             <input id="arms" type="range" min="0" max="16" step="1" value="0"></div>
           <p class="why only-river" id="w-arms" hidden>How many side arms the river tries to keep at once. Before its correction the Aare ran in a wide bed with many arms. In the model an arm lives for 20 to 70 years. Then it dries up, or it takes over and the old main river becomes the arm. At 0 the river only meanders.</p>
         </div>
@@ -119,7 +130,8 @@
       <details open>
         <summary><span class="panel-title">Draw</span><span class="panel-subtitle">Sections and borders on the map</span></summary>
         <div class="body">
-          <div class="pair"><button type="button" data-tool="section" aria-pressed="false">Section</button><button type="button" data-tool="border" aria-pressed="false">Border</button></div>
+          <div class="pair"><button type="button" data-tool="section" aria-pressed="false">Section</button><button type="button" data-tool="border" aria-pressed="false">Border</button><button type="button" class="only-past" data-tool="old" aria-pressed="false">Old course</button></div>
+          <p class="text only-past">Old course: move the timeline to an old map, then trace the river on it. The past starts from your line.</p>
           <div id="drawn"></div>
           <div class="slide"><label for="corridor">Corridor</label><output id="o-corridor"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-corridor" aria-label="About borders and the corridor">?</button>
             <input id="corridor" type="range" min="0" max="1000" step="10" value="0"></div>
@@ -127,7 +139,7 @@
         </div>
       </details>
 
-      <details open id="upload">
+      <details open id="upload" class="not-past">
         <summary><span class="panel-title">Your terrain</span><span class="panel-subtitle">Lay a design over this map</span></summary>
         <div class="body">
           <p class="text">GeoTIFF, .asc, .xyz, .csv, or a mesh as .obj or .stl, in metres. The file stays on your computer.</p>
@@ -146,8 +158,14 @@
       <details open>
         <summary><span class="panel-title">Ground</span><span class="panel-subtitle" id="sub-ground">Terrain</span></summary>
         <div class="body">
+          <div class="field" id="grid"><span>Terrain grid</span>
+            <div class="choice" id="cells"></div>
+            <p class="text" id="cell-text"></p>
+            <button type="button" id="cell-load" hidden>Load this part</button>
+          </div>
           <div class="list" id="under">
             <label><input type="radio" name="under" value="" checked><span>Terrain</span></label>
+            <label id="year-map" class="only-past"><input type="radio" name="under" value="year"><span>Map of the year shown</span></label>
             <label><input type="radio" name="under" value="hold"><span>What holds the river</span></label>
             <label><input type="radio" name="under" value="ch.swisstopo.geologie-geocover"><span>Geology</span></label>
             <label><input type="radio" name="under" value="ch.swisstopo.hiks-dufour"><span>Dufour map</span></label>
@@ -168,6 +186,15 @@
       <input id="year" type="range" min="0" max="1000" step="5" value="0" aria-label="Model year"></div>
     <output id="o-year" for="year"></output>
   </footer>
+
+  <dialog id="about-box" aria-labelledby="about-title">
+    <h2 id="about-title">About Released Rivers</h2>
+    <p>Many Swiss rivers were straightened in the 18th and 19th centuries. This map lets them go again. It shows where they could wander if their banks were released today, and where they may have run before the engineers came.</p>
+    <p>It is a drawing tool for thinking about time in the landscape. A simple model moves the river across the terrain of swisstopo and shows possibilities. It is no forecast and no hazard map.</p>
+    <p>By Dennis Häusler, ETH Zurich. The idea goes back to <a href="https://rivers.roberthodgin.com/">River Scars</a> by Robert Hodgin.</p>
+    <p>Terrain, maps, geology and names: © swisstopo. Discharge, catchments and river beds: © FOEN. Blatten: scan of 24 April 2026 from the <a href="https://dennishaus.github.io/spatial-library-blatten/">Spatial Library Blatten</a>.</p>
+    <div class="pair"><a class="button" href="method.html">How it works</a><button type="button" data-close>Close</button></div>
+  </dialog>
 
   <dialog id="chooser" aria-labelledby="ch-title">
     <h2 id="ch-title">Choose a place in Switzerland</h2>
