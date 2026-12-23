@@ -807,8 +807,8 @@ function report() {
   } else if (many && runs.length > 4) {
     const col = k => runs.map(r => r.stats[index * 7 + k]).sort((a, b) => a - b), q = (v, f) => v[Math.min(v.length - 1, Math.floor(f * v.length))];
     const range = (k, d, u) => { const v = col(k); return `${q(v, .5).toFixed(d)}${u} <small>${q(v, .1).toFixed(d)}–${q(v, .9).toFixed(d)}</small>`; };
-    const past = col(5).filter(v => v).length;
-    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off' + (past ? ' since' : ''), range(1, 0, '')], [past ? 'Ground crossed since' : 'Ground reworked', range(2, site.defaults.width < 40 ? 2 : 1, ' km²')], ...(lake && !past ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${past} of ${runs.length}`]] : [])]));
+    const bypass = col(5).filter(v => v).length;
+    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off' + (past ? ' since' : ''), range(1, 0, '')], [past ? 'Ground crossed since' : 'Ground reworked', range(2, site.defaults.width < 40 ? 2 : 1, ' km²')], ...(lake && !past ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${bypass} of ${runs.length}`]] : [])]));
   } else if (!many) {
     const d = describe(s, river);
     setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off', d.cuts], ['Ground reworked', area.toFixed(area < 1 ? 2 : 1) + ' km²'], ['Eroded', volume(s.cut)], ['Laid down', volume(s.fill)], ...(lake ? [['New land in the lake', d.land.toFixed(2) + ' km²'], [`${NAME} flows`, d.join ? 'past the lake' : 'into the lake']] : [['Side arms', d.arms]])]));
