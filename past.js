@@ -36,7 +36,10 @@ export function pastOf(site, traced) {
   if (traced && traced.pts.length > 1) {
     const b = splice(P.lower, traced.pts), a = P.upper ? splice(P.upper, traced.pts) : null;
     if (a && a.far < b.far) P.upper = a.line; else P.lower = b.line;
-    P.year = traced.year; P.open = null; P.note = 'The past leads to the course you traced.';
+    P.year = traced.year;
+    // A line drawn along the unknown stretch makes it known.
+    if (P.open) { const m = [(P.open[0][0] + P.open[1][0]) / 2, (P.open[0][1] + P.open[1][1]) / 2], r = Math.hypot(P.open[0][0] - m[0], P.open[0][1] - m[1]) * .6; if (traced.pts.some(p => Math.hypot(p[0] - m[0], p[1] - m[1]) < r)) P.open = null; }
+    P.note = 'The past leads to the course you traced.';
   }
   return P;
 }
