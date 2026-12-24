@@ -56,8 +56,8 @@
     <div class="panels">
       <section class="block">
         <div class="choice" id="time" role="group" aria-label="Direction in time">
-          <label><input type="radio" name="time" value="future" checked><span>Into the future</span></label>
-          <label><input type="radio" name="time" value="past"><span>Into the past</span></label>
+          <label><input type="radio" name="time" value="future" checked><span>The future</span></label>
+          <label><input type="radio" name="time" value="past"><span>The past</span></label>
         </div>
         <button id="banks" type="button" role="switch" aria-checked="true">
           <span class="switch" aria-hidden="true"><i></i></span><span id="banks-text">Banks held</span>
@@ -103,7 +103,7 @@
       </details>
 
       <details open>
-        <summary><span class="panel-title">River</span><span class="panel-subtitle">Changes apply from the year shown</span></summary>
+        <summary><span class="panel-title">River</span><span class="panel-subtitle"><span class="not-past">Changes apply from the year shown</span><span class="only-past">Changes work out a new past</span></span></summary>
         <div class="body">
           <p class="text" id="river-note"></p>
           <div class="slide"><label for="width">Channel width</label><output id="o-width"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-width" aria-label="About the channel width">?</button>
@@ -113,8 +113,8 @@
             <input id="erosion" type="range" min="0.5" max="6" step="0.25" value="2"></div>
           <p class="why" id="w-erosion" hidden>How far a fast bend moves sideways in a year where the bank is no higher than the channel is deep. High banks move more slowly, because more ground has to be carried away, and rock holds. It sets the pace, hardly the shape: twice the erosion shows roughly the same landscape in half the time. Loose gravel and sand would mean a high value, clay, roots and riprap a low one.</p>
           <div class="slide only-past"><label for="wind">Winding</label><output id="o-wind"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-wind" aria-label="About the winding">?</button>
-            <input id="wind" type="range" min="1" max="2.5" step="0.1" value="1.4"></div>
-          <p class="why" id="w-wind" hidden>How long the river was against the length of its valley. At 1 it ran straight, at 2 it was twice as long. Nobody knows this for the time before the maps, so try several values. The river gets there within 150 years of the old map, by taking back loops that were cut off later.</p>
+            <input id="wind" type="range" min="1" max="2.5" step="0.1" value="1.8"></div>
+          <p class="why" id="w-wind" hidden>How winding the river may become: its length against that of its valley. When it is longer, floods take the short way across the narrowest loop. Nobody knows this for the time before the maps, so try several values.</p>
           <div class="slide not-past"><label for="bedload">Gravel moved</label><output id="o-bedload"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-bedload" aria-label="About the gravel">?</button>
             <input id="bedload" type="range" min="0" max="50000" step="500" value="10000"></div>
           <p class="why" id="w-bedload" hidden>How much gravel the river can carry in a year. It sets how fast the bed itself rises or falls: humps wear down, hollows fill, until the river falls evenly again. In Blatten this is how the Lonza cuts into the debris. At 0 the bed keeps its height.</p>
@@ -131,7 +131,7 @@
         <summary><span class="panel-title">Draw</span><span class="panel-subtitle">Sections and borders on the map</span></summary>
         <div class="body">
           <div class="pair"><button type="button" data-tool="section" aria-pressed="false">Section</button><button type="button" data-tool="border" aria-pressed="false">Border</button><button type="button" class="only-past" data-tool="old" aria-pressed="false">Old course</button></div>
-          <p class="text only-past">Old course: move the timeline to an old map, then trace the river on it. The past starts from your line.</p>
+          <p class="text only-past">Old course: move the timeline to an old map, then trace the river on it. The past then leads to your line.</p>
           <div id="drawn"></div>
           <div class="slide"><label for="corridor">Corridor</label><output id="o-corridor"></output><button class="q" type="button" aria-expanded="false" aria-controls="w-corridor" aria-label="About borders and the corridor">?</button>
             <input id="corridor" type="range" min="0" max="1000" step="10" value="0"></div>
@@ -181,7 +181,7 @@
   </aside>
 
   <footer class="time">
-    <button id="play" type="button">Play</button>
+    <div class="plays"><button id="play-back" class="only-past" type="button">Play back</button><button id="play" type="button">Play</button></div>
     <div id="track"><div id="ticks" aria-hidden="true"></div>
       <input id="year" type="range" min="0" max="1000" step="5" value="0" aria-label="Model year"></div>
     <output id="o-year" for="year"></output>

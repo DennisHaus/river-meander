@@ -199,3 +199,7 @@ body.past .not-past, body:not(.past) .only-past, body.past #banks { display: non
 .topbar-actions #restart { grid-column: span 2; }
 [hidden] { display: none !important; }
 #cells { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+
+.plays { display: flex; gap: 6px; } .plays button { white-space: nowrap; }
+body.past .time { grid-template-columns: auto 1fr 60px; }
+@media (max-width: 760px) { body.past .plays { flex-direction: column; gap: 3px; } body.past .plays button { padding: 0 6px; font-size: 10px; min-height: 0; height: 22px; line-height: 20px; } }

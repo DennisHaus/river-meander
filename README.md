@@ -13,7 +13,7 @@ What would a river do if its banks were released? A river and delta model on swi
 | `rock.js` | Loose cover and rock from swissBEDROCK, GeoCover and the slope |
 | `section.js` | Sections on the screen and as SVG |
 | `own.js` | Reads terrain files, finds the way of a river, window for an own model |
-| `past.js` | The model backwards, and where the past of a river begins |
+| `past.js` | Possible courses from 1026 on that lead to the bed on the old map |
 | `detail.js` | Cuts a part out of a map for the 2 m or 0.5 m grid |
 | `field.js` | The ground as the river feels it |
 | `worker.js` | Calculates 60 courses in the background for the likelihood map |
@@ -33,7 +33,7 @@ Add `&time=past` to open a map in the past. Add `&cell=2&e2=2717800&n2=1227060` 
 
 ## Adding a prepared map
 
-Copy `sites/aare.js`, change it, add the id to `SITES` in `app.js` and a link to `#places` in `index.html`. The frame must be a multiple of four cells in both directions. `past` holds the old course and its year.
+Copy `sites/aare.js`, change it, add the id to `SITES` in `app.js` and a link to `#places` in `index.html`. The frame must be a multiple of four cells in both directions. `past` holds the old course and its year; `open` marks a stretch whose old bed is unknown.
 
 ## Settings in the code
 

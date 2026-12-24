@@ -334,9 +334,9 @@ export class Drawing {
     const css = scene.dpr * view.mpp;                     // metres per screen pixel
     for (const s of scene.context) this._strip(s, [.36, .47, .56, .75], Math.max(this.thin, .55 * css));
     gl.uniform1f(this.line.u.drown, 1);
-    if (!scene.likely && !scene.past) for (const o of river.oxbows) {
+    if (!scene.likely) for (const o of river.oxbows) {
       const age = now - o.t;
-      if (age < 0 || age > 320) continue;                 // oxbows silt up
+      if (age < 0 || age > 320 || (scene.past && river.states[index].held)) continue;                 // oxbows silt up
       o.band = o.band || this.strip(o.pts, o.width / 2);
       this._strip(o.band, [.40, .58, .70, .9 * Math.pow(1 - age / 320, 1.3)], .8 - .5 * age / 320);
     }

@@ -2,7 +2,7 @@
 
 import { River, Visits, describe, upperShare, STEP_YEARS, LAST_YEAR } from './sim.js';
 import { choose, loadTerrain, prepare, flatField, wmsUrl, FLOOD_STEP } from './terrain.js';
-import { Past, pastOf, NOW } from './past.js';
+import { Past, pastOf, NOW, FIRST } from './past.js';
 import { detailSite, PARTS } from './detail.js';
 import { Drawing } from './draw.js';
 import { Near } from './ground.js';
@@ -236,7 +236,7 @@ function addPoint(p) {
 function finish() {
   const t = tool, pts = draft;
   if (pts.length > 1) {
-    if (t === 'section') { drawn.sections.push(pts); shownSection = drawn.sections.length - 1; } else if (t === 'old') drawn.old = { pts, year: NOW - year }; else drawn.borders.push(pts);
+    if (t === 'section') { drawn.sections.push(pts); shownSection = drawn.sections.length - 1; } else if (t === 'old') drawn.old = { pts, year: past ? calendar() : NOW }; else drawn.borders.push(pts);
   }
   finished = performance.now();
   setTool(null); keepDrawn(); listDrawn();
@@ -404,7 +404,7 @@ function lay(t = design) {
   say('Your terrain is in place. Release the banks to see what the river does with it.');
 }
 const shifted = t => { const c = { ...t, p: t.p && t.p.slice(), box: t.box.slice() }; shift(c, -site.origin[0], -site.origin[1]); return c; };
-function rebuild(z, before) { play(false); year = 0; laidOver = z === raw.z ? null : [z, before]; use({ ...prepare(z, before, raw.cover, raw.geology), got: raw.got }); recount(); news(); }
+function rebuild(z, before) { play(false); year = past ? year : 0; laidOver = z === raw.z ? null : [z, before]; use({ ...prepare(z, before, raw.cover, raw.geology), got: raw.got }); recount(); news(); }
 
 // ---- the ground as it is in the year shown -------------------------------
 
@@ -436,9 +436,12 @@ function use(t) {
 // ---- into the past -------------------------------------------------------
 
 let future = null, laidOver = null;        // settings to come back to; a design in place
-const yearName = () => past ? String(NOW - year) : 'year ' + year;
+const calendar = () => FIRST + year;        // in the past the timeline runs from 1026 to today
+const yearName = () => past ? String(calendar()) : 'year ' + year;
 function setTime(back) {
   if (back === past || !terrain) return;
+  if (back && !back.ready) { say('Working out a possible past', 'loading'); setTimeout(() => setTime({ ready: true }), 60); return; }
+  back = !!back;
   play(false); stopRuns(); runs = []; chanceOf = '';
   for (const s of [...river.states, ...river.oxbows]) { for (const k of ['band', 'bandA', 'bandB']) drawing.free(s[k]); for (const m of s.arms || []) drawing.free(m.band); }
   const p = river.p, keep = { width: p.width, erosion: p.erosion, downhill: p.downhill, bedload: p.bedload };
@@ -460,13 +463,12 @@ function setTime(back) {
   const q = new URLSearchParams(location.search);
   if (past) q.set('time', 'past'); else q.delete('time');
   try { history.replaceState(null, '', '?' + q); } catch (e) { /* the address stays as it is */ }
-  show(0); news(); if (many) startRuns();
+  show(past ? LAST_YEAR : 0); news(); if (many) startRuns();
 }
 function pastChanged() {
   if (!past) return;
   play(false);
-  change(() => { river.p.past = pastOf(river.site, drawn.old); visits.first.fill(0); river.reset(); river.advanceTo(year); });
-  recount(); news();
+  again(() => { river.p.past = pastOf(river.site, drawn.old); });
 }
 
 // ---- the grid of the terrain ---------------------------------------------
@@ -503,12 +505,29 @@ function show(t) {
   if (wanted === 'year') yearMap();
   dirty = true;
 }
-function play(on) {
-  if (on && year >= LAST_YEAR) show(0);
-  playing = on; carry = 0;
-  $('play').textContent = on ? 'Pause' : 'Play';
+let way = 1;                                // 1: forwards, -1: backwards (past only)
+function play(on, to = 1) {
+  if (on && to > 0 && year >= LAST_YEAR) show(0);
+  if (on && to < 0 && year <= 0) show(LAST_YEAR);
+  playing = on; carry = 0; way = to;
+  $('play').textContent = on && to > 0 ? 'Pause' : past ? 'Play forward' : 'Play';
+  $('play-back').textContent = on && to < 0 ? 'Pause' : 'Play back';
 }
-$('play').onclick = () => { play(!playing); news(); };
+$('play').onclick = () => { play(!playing || way < 0, 1); news(); };
+$('play-back').onclick = () => { play(!playing || way > 0, -1); news(); };
+
+// A past is worked out from its beginning, so wait until the slider rests.
+let againWait = 0;
+function again(action, then) {
+  clearTimeout(againWait);
+  if (action) action();
+  play(false); stopRuns(); say('Working out a possible past', 'loading');
+  againWait = setTimeout(() => {
+    if (!past) return;
+    change(() => { visits.first.fill(0); river.reset(); river.advanceTo(year); });
+    recount(); if (then) then(); if (!many) news();
+  }, 250);
+}
 $('year').oninput = e => { play(false); show(+e.target.value); news(); };
 
 // Run a change to the river from the year shown on, and throw away what was
@@ -529,8 +548,8 @@ function change(action) {
   dirty = true;
 }
 function setting(name, value) {
+  if (past) { again(() => { river.p[name] = value; dirty = true; }); return; }
   change(() => {
-    if (past) { river.p[name] = value; visits.first.fill(0); river.reset(); river.advanceTo(year); return; }
     const held = river.heldAt(year);
     river.p[name] = value;
     if (year === 0) { startOver(held); return; }
@@ -554,12 +573,14 @@ $('banks').onclick = () => {
 };
 $('other').onclick = () => {
   if (many) { pick('view', 'one'); setView('one'); }
-  change(() => { river.seed = 1 + Math.floor(Math.random() * 1e6); startOver(false); });
+  const seed = 1 + Math.floor(Math.random() * 1e6);
+  if (past) { again(() => { river.seed = seed; }, () => { show(0); if (!calm) play(true); }); return; }
+  change(() => { river.seed = seed; startOver(false); });
   if (wanted === 'hold') ground('hold');
   show(0); if (calm) show(300); else play(true);
   news();
 };
-$('restart').onclick = () => { play(false); change(() => startOver(true)); show(0); news(); };
+$('restart').onclick = () => { play(false); if (past) { show(LAST_YEAR); news(); return; } change(() => startOver(true)); show(0); news(); };
 
 for (const [id, toModel] of [['width', v => v], ['erosion', v => v], ['downhill', v => v], ['arms', v => v], ['bedload', v => v], ['wind', v => v], ['rise', v => v], ['sediment', v => v * 1000]]) {
   if ($(id)) $(id).oninput = e => setting(id, toModel(+e.target.value));
@@ -586,10 +607,10 @@ function news() {
   if (!terrain) return;
   if (many) return progress();
   if (past) {
-    const y = NOW - year, turn = river.turn;
-    if (!year) say(river.p.past.note + (turn ? ' Drag the timeline back.' : ''));
-    else if (year < turn) say(`${y}. The river lies where it lies today` + (y >= 1844 && $('year-map') ? ', the map shows that year.' : '.'));
-    else if (year === turn) say(river.p.past.note);
+    const y = calendar(), turn = river.turn;
+    if (year >= LAST_YEAR) say(river.p.past.note + ' Drag the timeline or press Play back.');
+    else if (year > turn) say(`${y}. The river lies where it lies today` + (y >= 1844 && $('year-map') ? ', the map shows that year.' : '.'));
+    else if (year > turn - 10) say(river.p.past.note);
     else say(`${y}. One possible course. ` + (y >= 1844 ? 'Compare it with the map of that year.' : 'The maps used here begin in 1844.'));
     return;
   }
@@ -631,7 +652,7 @@ function startRuns() {
 }
 function progress() {
   if (runs.length < COURSES) say(`Calculating courses: ${runs.length} of ${COURSES}`, 'loading');
-  else if (past) say(year <= river.turn ? `All ${COURSES} possible pasts calculated. Move the timeline back beyond ${NOW - river.turn}.` : `Share of ${COURSES} possible pasts that lay here between ${NOW - year} and ${NOW - river.turn}. Point at the map for the number.`);
+  else if (past) say(`Share of ${COURSES} possible pasts that lay here between ${FIRST} and ${Math.min(calendar(), FIRST + river.turn)}. Point at the map for the number.`);
   else say(year < 100 ? 'All 60 courses calculated. Move the timeline to see how the picture spreads.' : `Share of ${COURSES} courses that have passed a place by year ${year}. Point at the map for the number.`);
 }
 let counts = null;
@@ -648,7 +669,7 @@ function chance() {
 function setView(v) {
   many = v === 'many';
   play(false);
-  if (many) { if (past ? year < river.turn + 100 : year < 100) show(past ? river.turn + 300 : 500); if (runs.length < COURSES) startRuns(); else progress(); } else { stopRuns(); if (runs.length < COURSES) runs = []; news(); }
+  if (many) { if (past) { if (year < 100 || year >= river.turn) show(river.turn - STEP_YEARS); } else if (year < 100) show(500); if (runs.length < COURSES) startRuns(); else progress(); } else { stopRuns(); if (runs.length < COURSES) runs = []; news(); }
   dirty = true;
 }
 $('view').onchange = e => setView(e.target.value);
@@ -696,7 +717,7 @@ $('under').onchange = e => ground(e.target.value);
 let mapAsked = 0, mapShown = 0, mapWait = 0;
 const yearMaps = new Map();
 function yearMap() {
-  const y = Math.min(2021, NOW - year), n = ++mapAsked;
+  const y = Math.min(2021, calendar()), n = ++mapAsked;
   clearTimeout(mapWait);
   if (y < 1844) { drawing.setUnder(null, 0); mapShown = n; $('ground-text').textContent = 'No map: the maps used here begin in 1844.'; return; }
   if (playing && year % 10) return;
@@ -708,7 +729,7 @@ function yearMap() {
         yearMaps.set(y, await createImageBitmap(await r.blob()));
         if (yearMaps.size > 14) { const k = yearMaps.keys().next().value; yearMaps.get(k).close(); yearMaps.delete(k); }
       }
-      if (wanted !== 'year' || n < mapShown || NOW - year < 1844 || !yearMaps.has(y)) return;
+      if (wanted !== 'year' || n < mapShown || calendar() < 1844 || !yearMaps.has(y)) return;
       mapShown = n; drawing.setUnder(yearMaps.get(y), 1); dirty = true;
       $('ground-text').textContent = `Map as of ${y}, swisstopo. Not every place was mapped from the start.`;
     } catch (e) { console.error(e); if (wanted === 'year') $('ground-text').textContent = `The map of ${y} did not arrive. Move the timeline to retry.`; }
@@ -749,10 +770,10 @@ function readout() {
   const lines = [];
   if (many && counts && !t.lake) {
     const n = counts[Math.floor((FRAME.y1 - y) / FC) * grid.w + Math.floor((x - FRAME.x0) / FC)];
-    lines.push(past ? `${n} of ${runs.length} possible pasts, back to ${NOW - year}` : `${n} of ${runs.length} courses by year ${year}`);
+    lines.push(past ? `${n} of ${runs.length} possible pasts, ${FIRST} to ${calendar()}` : `${n} of ${runs.length} courses by year ${year}`);
   } else if (!many && !t.lake) {
     const f = visits.first[Math.floor((FRAME.y1 - y) / visits.cell) * visits.w + Math.floor((x - FRAME.x0) / visits.cell)];
-    if (f > 1 && f <= year / STEP_YEARS + 1) lines.push(past ? `River last here around ${NOW - (f - 1) * STEP_YEARS}` : `River first here in year ${(f - 1) * STEP_YEARS}`);
+    if (f > (past ? 0 : 1) && f <= year / STEP_YEARS + 1) lines.push(past ? f === 1 ? `River here in ${FIRST} or before` : `River first here around ${FIRST + (f - 1) * STEP_YEARS}` : `River first here in year ${(f - 1) * STEP_YEARS}`);
   }
   if (!t.lake) {
     lines.push(`${t.z.toFixed(1)} m a.s.l.` + (Math.abs(t.above) < 60 ? `, ${Math.abs(t.above).toFixed(1)} m ${t.above < 0 ? 'below' : 'above'} the river` : ''));
@@ -798,17 +819,17 @@ const volume = v => !v ? '0 m³' : v >= 1e6 ? (v / 1e6).toFixed(1) + ' million m
 
 function report() {
   const index = year / STEP_YEARS, s = river.states[index], held = !many && river.heldAt(year);
-  for (let i = 0; i <= index; i++) { const q = river.states[i]; if (q.fresh === undefined) q.fresh = visits.mark(q, i + 1); }
+  for (let i = 0; i <= index; i++) { const q = river.states[i]; if (q.fresh === undefined) q.fresh = past && q.held ? 0 : visits.mark(q, i + 1); }
   let area = 0;
   for (let i = 1; i <= index; i++) area += river.states[i].fresh;
   if (past && !many) {
     const d = describe(s, river);
-    setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off since', d.cuts], ['Ground crossed since', area.toFixed(area < 1 ? 2 : 1) + ' km²']]));
+    setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off since ' + FIRST, d.cuts], ['Ground crossed since ' + FIRST, area.toFixed(area < 1 ? 2 : 1) + ' km²']]));
   } else if (many && runs.length > 4) {
     const col = k => runs.map(r => r.stats[index * 7 + k]).sort((a, b) => a - b), q = (v, f) => v[Math.min(v.length - 1, Math.floor(f * v.length))];
     const range = (k, d, u) => { const v = col(k); return `${q(v, .5).toFixed(d)}${u} <small>${q(v, .1).toFixed(d)}–${q(v, .9).toFixed(d)}</small>`; };
     const bypass = col(5).filter(v => v).length;
-    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off' + (past ? ' since' : ''), range(1, 0, '')], [past ? 'Ground crossed since' : 'Ground reworked', range(2, site.defaults.width < 40 ? 2 : 1, ' km²')], ...(lake && !past ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${bypass} of ${runs.length}`]] : [])]));
+    setHtml($('stats'), rows([['River length', range(0, 0, ' km')], ['Loops cut off' + (past ? ' since ' + FIRST : ''), range(1, 0, '')], [past ? 'Ground crossed since ' + FIRST : 'Ground reworked', range(2, site.defaults.width < 40 ? 2 : 1, ' km²')], ...(lake && !past ? [['New land in the lake', range(3, 2, ' km²')], [`${NAME} bypasses the lake`, `${bypass} of ${runs.length}`]] : [])]));
   } else if (!many) {
     const d = describe(s, river);
     setHtml($('stats'), rows([['River length', d.length.toFixed(1) + ' km'], ['Loops cut off', d.cuts], ['Ground reworked', area.toFixed(area < 1 ? 2 : 1) + ' km²'], ['Eroded', volume(s.cut)], ['Laid down', volume(s.fill)], ...(lake ? [['New land in the lake', d.land.toFixed(2) + ' km²'], [`${NAME} flows`, d.join ? 'past the lake' : 'into the lake']] : [['Side arms', d.arms]])]));
@@ -819,8 +840,8 @@ function report() {
   $('o-wind').textContent = (+$('wind').value).toFixed(1) + ' × the valley';
   $('other').textContent = past ? 'Another past' : 'Another course';
   setHtml($('view-text'), past ? (many
-    ? 'Sixty possible pasts, each with other loops. Bright ground lay in the way of many of them. This is likelihood within the model: old channels in the terrain and drillings would have to confirm it. <a href="method.html#past" style="color:var(--link)">How the past is calculated</a>'
-    : 'Back to the correction the course is known. Before that it is one of many that could have led to the old bed. Press Another past to see others.')
+    ? 'Sixty possible pasts, each with other banks. Bright ground lay in the way of many of them. This is likelihood within the model: old channels in the terrain and drillings would have to confirm it. <a href="method.html#past" style="color:var(--link)">How the past is calculated</a>'
+    : 'From the correction on the course is known. Before it, this is one of many that could have led to the old bed. Press Another past to see others.')
     : many
     ? 'Sixty courses with different banks. Width, erosion and sediment vary around your settings, because nobody knows them exactly. All start at year 0 with released banks. This is likelihood within the model, not in reality. <a href="method.html#likelihood" style="color:var(--link)">How far to trust it</a>'
     : 'This exact course will almost certainly never happen: small differences in the banks lead elsewhere. Press Another course to see that, or Likelihood for what the courses share.');
@@ -837,11 +858,11 @@ function report() {
   $('o-corridor').textContent = $('corridor').value === '0' ? 'off' : $('corridor').value + ' m';
   $('o-downhill').textContent = (+$('downhill').value).toFixed(1);
   $('year').value = year;
-  $('year').setAttribute('aria-valuetext', past ? String(NOW - year) : `Year ${year}`);
-  $('o-year').textContent = past ? NOW - year : 'Year ' + year;
+  $('year').setAttribute('aria-valuetext', past ? String(calendar()) : `Year ${year}`);
+  $('o-year').textContent = past ? calendar() : 'Year ' + year;
   setHtml($('legend'), many
     ? swatch([['#f2deae', 'over 80 %'], ['#baa878', '60 to 80 %'], ['#7d8c7d', '40 to 60 %'], ['#476978', '20 to 40 %'], ['#293d4f', '5 to 20 %'], ['#999', site.before ? 'river before 2025' : 'river today', 1]], past ? 'Possible pasts here' : 'Courses passing here')
-    : past ? swatch([['#dbedf7', 'river in ' + (NOW - year), 1], ['#999', 'river today', 1], ['#dec9a1', 'left soon after'], ['#9e825c', 'left 90 years later'], ['#5c5c4f', 'left 300 years later']], 'River and ground')
+    : past ? swatch([['#dbedf7', 'river in ' + calendar(), 1], ['#6694b3', 'cut-off channel'], ['#999', 'river today', 1], ['#dec9a1', 'left just then'], ['#9e825c', 'left 90 years before'], ['#5c5c4f', 'left 300 years before']], 'River and ground')
     : swatch([['#dbedf7', 'river', 1], ['#6694b3', 'cut-off channel'], ['#dec9a1', 'left just now'], ['#9e825c', 'left 90 years ago'], ['#5c5c4f', 'left 300 years ago'], ...(lake ? [['#998563', 'delta, new land']] : []), ...(lake && river.p.natural ? [['#38566b', 'high water']] : [])], 'River and ground'));
   // Timeline: a bar while the banks are held, a tick for every cut-off, a mark
   // where the river leaves the lake.
@@ -853,7 +874,7 @@ function report() {
     }
     for (const t of new Set(river.oxbows.filter(o => o.loop).map(o => o.t))) html += `<i style="left:${t / 10}%"></i>`;
     const k = past ? -1 : river.states.findIndex(x => x.join && x.route === 'lake');
-    if (past) html += `<em style="left:${(NOW - 1844) / 10}%">1844</em>`;
+    if (past) html += `<em style="left:${(1844 - FIRST) / 10}%">1844</em>`;
     if (k > 0) html += `<u style="left:${k * STEP_YEARS / 10}%"></u>`;
   }
   setHtml($('ticks'), html);
@@ -869,12 +890,12 @@ let before = 0;
 function frame(now) {
   const dt = Math.min(.1, (now - before) / 1000); before = now;
   if (playing) {
-    carry += dt * (past && NOW - year > 1844 ? 16 : YEARS_PER_SECOND);
+    carry += dt * (past && calendar() + way > 1844 ? 16 : YEARS_PER_SECOND);
     if (carry >= STEP_YEARS) {
       const was = river.states[year / STEP_YEARS].join;
-      show(year + Math.floor(carry / STEP_YEARS) * STEP_YEARS); carry %= STEP_YEARS;
+      show(year + way * Math.floor(carry / STEP_YEARS) * STEP_YEARS); carry %= STEP_YEARS;
       if (past) { if (!many) news(); } else if (!many && river.states[year / STEP_YEARS].join !== was) news();
-      if (year >= LAST_YEAR) play(false);
+      if (way > 0 ? year >= LAST_YEAR : year <= 0) { play(false); news(); }
     }
   }
   if (wish !== null) { if (wish !== river.p.rise) { $('rise').value = wish; setting('rise', wish); } wish = null; }
@@ -897,7 +918,7 @@ $('save').onclick = () => {
   g.textAlign = 'right'; g.lineJoin = 'round';
   g.font = '500 12px "Geist Mono", monospace';
   halo(g, `${NAME} Released, ${many ? `share of ${runs.length} courses by` : 'model'} ${yearName()}. Data © swisstopo`, size.w - 16, size.h - 16, '#ededed');
-  c.toBlob(b => save(b, `${site.id}-released-${many ? 'likelihood-' : ''}${past ? 'back-to-' + (NOW - year) : 'year-' + year}.png`));
+  c.toBlob(b => save(b, `${site.id}-released-${many ? 'likelihood-' : ''}${past ? 'in-' + calendar() : 'year-' + year}.png`));
 };
 
 const controls = [...document.querySelectorAll('.side input, .side button, .time input, .time button')];

@@ -91,7 +91,7 @@ export default {
   upper: { line: ESCHER, q: 32 },                       // Escherkanal; mean flow in m3/s
   lower: { line: CANAL, q: 55, slope: 13 / 17000 },     // Linthkanal
   old: { line: OLD_BED, year: 1811, label: 'Bed before 1811', note: 'The Linth takes the bed it had before 1811, past Niederurnen. The Walensee stood about 5.5 m higher then: drag the shoreline or use “Before 1811”.' },
-  past: { year: 1811, old: OLD_BED, lower: OLD_LINTH, rise: 5.5, note: 'Before 1811 the Linth flowed past the Walensee, whose level stood about 5.5 m higher. Its old bed below Giessen is traced from the Dufour map of 1860, the piece above is approximate.' },
+  past: { year: 1811, old: OLD_BED, lower: OLD_LINTH, open: [[23069, 21718], ALTE_LINTH[0]], rise: 5.5, note: 'Before 1811 the Linth flowed past the Walensee, whose level stood about 5.5 m higher. Its old bed below Giessen is traced from the Dufour map of 1860. Between Ziegelbrücke and Giessen no old bed is known, so the river runs freely there until 1811.' },
   base: [ESCHER, CANAL],
   lowerLake: OBERSEE, water: WATER,
   joinText: 'broke through to the Linthkanal',

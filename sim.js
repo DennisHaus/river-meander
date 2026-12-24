@@ -35,7 +35,7 @@ const DEFAULTS = {
   sediment: 0,          // brought into the lake, m3 a year
   rise: 0,              // lake level above its present mean, m
   natural: false,       // does the level swing by itself?
-  wind: 1.4,            // past only: length of the river against its valley
+  wind: 1.8,            // past only: how winding the river may get, length against valley
   route: 'lake',        // or 'old': the bed before the correction
 };
 const WET = 0.15;       // m of water that count as lake
@@ -494,6 +494,7 @@ export class River {
       v += E * 0.45 * (noise(s / (2.6 * W), year / 45, this.seed + 7 + salt) - 0.5) * 2;
       const g = F.grad(X[i], Y[i]);
       v -= E * this.p.downhill * Math.max(-1, Math.min(1, 30 * (g[0] * nx[i] + g[1] * ny[i])));
+      if (this.guide) v = this.guide(v, X[i], Y[i], nx[i], ny[i]);
       v = Math.max(-3 * E, Math.min(3 * E, v));
       const at = near ? near.find(X[i], Y[i], 4) : -1, bed = at < 0 ? 0 : near.z[at];
       left[i] = this._give(X[i], Y[i], nx[i], ny[i], W, bed, depth);
